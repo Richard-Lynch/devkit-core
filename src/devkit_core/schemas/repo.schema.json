@@ -1,0 +1,24 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/Richard-Lynch/devkit-core/schemas/repo.schema.json",
+  "title": "REPO.md frontmatter",
+  "description": "The repo root's self-description; stacks must equal .copier-answers.yml's.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["name", "summary", "owner", "stacks", "entrypoints"],
+  "properties": {
+    "name": { "type": "string", "pattern": "^[a-z][a-z0-9_-]*$" },
+    "summary": { "type": "string", "minLength": 1 },
+    "owner": { "type": "string", "minLength": 1 },
+    "stacks": {
+      "type": "array",
+      "items": { "type": "string", "pattern": "^[a-z][a-z0-9_]*$" },
+      "uniqueItems": true
+    },
+    "entrypoints": {
+      "type": "array",
+      "items": { "type": "string", "minLength": 1 },
+      "uniqueItems": true
+    }
+  }
+}

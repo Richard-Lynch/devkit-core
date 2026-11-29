@@ -1,0 +1,3 @@
+# Project words that typos should accept, e.g.
+# [default.extend-words]
+# duckdb = "duckdb"

@@ -1,0 +1,9 @@
+# managed by template-python-app
+# zizmor policy: third-party actions are hash-pinned; our own reusable workflows are called by their
+# moving major tag on purpose (Richard-Lynch/workflows-python@v1 picks up compatible fixes instantly, AU2).
+rules:
+  unpinned-uses:
+    config:
+      policies:
+        Richard-Lynch/*: ref-pin
+        "*": hash-pin

@@ -1,0 +1,20 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/Richard-Lynch/devkit-core/schemas/purpose.schema.json",
+  "title": "PURPOSE.md frontmatter",
+  "description": "Why a top-level directory exists, who owns it, and whether its contents are committed.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["name", "purpose", "owner", "committed", "contents"],
+  "properties": {
+    "name": { "type": "string", "pattern": "^[a-z][a-z0-9_-]*$" },
+    "purpose": { "type": "string", "minLength": 1 },
+    "owner": { "enum": ["template", "project"] },
+    "committed": { "type": "boolean" },
+    "contents": {
+      "type": "array",
+      "items": { "type": "string", "minLength": 1 },
+      "uniqueItems": true
+    }
+  }
+}

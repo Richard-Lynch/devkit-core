@@ -1,0 +1,143 @@
+"""`dk`: versioned behaviour for template-core repos. `dk --help` lists the commands.
+
+Every command but `help` reads the repo's facts from `.copier-answers.yml` at `--root` (default:
+the top of the git checkout holding the current directory).
+"""
+
+import argparse
+import sys
+from collections.abc import Callable, Sequence
+from pathlib import Path
+
+from devkit_core import __version__, classify, deps, docs, facts, make_help, module, repo, schema
+from devkit_core.facts import DkError, Layout
+from devkit_core.python import api_check, release, smoke
+
+type Handler = Callable[[argparse.Namespace], int]
+
+
+def root_of(args: argparse.Namespace) -> Path:
+    given: Path | None = args.root
+    return given.resolve() if given is not None else facts.git_root(Path.cwd())
+
+
+def layout_of(args: argparse.Namespace) -> Layout:
+    return Layout(facts.load(root_of(args)), args.layout)
+
+
+HANDLERS: dict[str, Handler] = {
+    "help": lambda a: make_help.main(a.makefiles),
+    "repo": lambda a: repo.main(root_of(a), a.action),
+    "docs check": lambda a: docs.check(layout_of(a)),
+    "docs index": lambda a: docs.write_index(layout_of(a)),
+    "docs schema": lambda a: docs.show_schema(a.kind),
+    "deps show": lambda a: deps.show(layout_of(a), a.module),
+    "deps check": lambda a: deps.check(layout_of(a), a.module),
+    "deps sync": lambda a: deps.sync(layout_of(a), a.module),
+    "module new": lambda a: module.main(layout_of(a), a.name, a.description, db=a.db),
+    "python smoke": lambda a: smoke.main(layout_of(a)),
+    "python api-check": lambda a: api_check.main(layout_of(a)),
+    "python release": lambda a: release.main(layout_of(a), a.action),
+    "release classify": lambda a: classify.main(root_of(a), a.rules, a.base),
+}
+
+
+def parser() -> argparse.ArgumentParser:
+    common = argparse.ArgumentParser(add_help=False)
+    common.add_argument(
+        "--root", type=Path, help="the repo (default: the git checkout holding the cwd)"
+    )
+    common.add_argument(
+        "--layout",
+        choices=["stack", "flat"],
+        default="stack",
+        help="Python under python/ (stack, the default) or at the root (flat)",
+    )
+    top = argparse.ArgumentParser(prog="dk", description=__doc__.splitlines()[0])
+    top.add_argument("--version", action="version", version=f"dk {__version__}")
+    commands = top.add_subparsers(dest="command", required=True, metavar="COMMAND")
+
+    def sub(
+        add: Callable[..., argparse.ArgumentParser], name: str, text: str, key: str
+    ) -> argparse.ArgumentParser:
+        found = add(name, parents=[common], help=text, description=text)
+        found.set_defaults(handler=key)
+        return found
+
+    sub(
+        commands.add_parser, "help", "list the make targets documented with `## `", "help"
+    ).add_argument("makefiles", nargs="+", type=Path, metavar="MAKEFILE")
+    sub(
+        commands.add_parser, "repo", "check or apply .github/ settings on GitHub", "repo"
+    ).add_argument("action", choices=["check", "apply"])
+
+    docs_group = commands.add_parser(
+        "docs", help="REPO.md / PURPOSE.md / MODULE.md"
+    ).add_subparsers(dest="docs", required=True, metavar="ACTION")
+    sub(docs_group.add_parser, "check", "validate the docs and the index's freshness", "docs check")
+    sub(docs_group.add_parser, "index", "rewrite REPO.md's generated index", "docs index")
+    sub(docs_group.add_parser, "schema", "print a doc's JSON Schema", "docs schema").add_argument(
+        "kind", choices=schema.KINDS
+    )
+
+    deps_group = commands.add_parser("deps", help="module dependencies").add_subparsers(
+        dest="deps", required=True, metavar="ACTION"
+    )
+    for action, text in (
+        ("show", "each module's declared and actual dependencies"),
+        ("check", "fail on a stale depends_on or a forbidden import"),
+        ("sync", "write depends_on from the imports (its only writer)"),
+    ):
+        sub(deps_group.add_parser, action, text, f"deps {action}").add_argument(
+            "--module", help="only this module"
+        )
+
+    module_group = commands.add_parser("module", help="add a module").add_subparsers(
+        dest="module_action", required=True, metavar="ACTION"
+    )
+    new = sub(
+        module_group.add_parser, "new", "add a module from <stack>/scaffold/module", "module new"
+    )
+    new.add_argument("name", metavar="NAME")
+    new.add_argument("--description", default="", help="one line for the module (copier's)")
+    new.add_argument("--db", action="store_true", help="with a database repository")
+
+    python_group = commands.add_parser("python", help="the Python stack").add_subparsers(
+        dest="python", required=True, metavar="ACTION"
+    )
+    sub(python_group.add_parser, "smoke", "build, run and probe the prod image", "python smoke")
+    sub(
+        python_group.add_parser,
+        "api-check",
+        "fail on a public-API break since the last tag",
+        "python api-check",
+    )
+    sub(python_group.add_parser, "release", "release facts for CI", "python release").add_argument(
+        "action", choices=["status", "notes"]
+    )
+
+    release_group = commands.add_parser("release", help="release decisions").add_subparsers(
+        dest="release", required=True, metavar="ACTION"
+    )
+    classify_parser = sub(
+        release_group.add_parser,
+        "classify",
+        "classify the diff since the last tag (exit 0/1/2)",
+        "release classify",
+    )
+    classify_parser.add_argument("--rules", type=Path, help=f"default: {classify.RULES}")
+    classify_parser.add_argument("--base", help="compare with this ref (default: the last v* tag)")
+    return top
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    args = parser().parse_args(argv)
+    try:
+        return HANDLERS[args.handler](args)
+    except DkError as error:
+        print(f"dk: {error}", file=sys.stderr)
+        return 1
+
+
+if __name__ == "__main__":  # pragma: no cover
+    sys.exit(main())
