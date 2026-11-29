@@ -1,0 +1,253 @@
+"""`dk python smoke|api-check|release`: docker, griffe and the GitHub API stubbed at their edges."""
+
+import io
+import json
+import subprocess
+import urllib.error
+import urllib.request
+from email.message import Message
+from pathlib import Path
+
+import pytest
+from hypothesis import given
+from hypothesis import strategies as st
+
+from devkit_core import facts
+from devkit_core.cli import main
+from devkit_core.facts import Layout
+from devkit_core.python import api_check, release, smoke
+from devkit_core.python.release import ReleaseError
+from devkit_core.python.smoke import SmokeError
+from tests.conftest import Writer, git
+
+# --- release ----------------------------------------------------------------------------------
+
+versions = st.tuples(*[st.integers(0, 99)] * 3).map(lambda v: ".".join(map(str, v)))
+body_lines = st.text(
+    st.characters(blacklist_characters="\r\n#[", blacklist_categories=["Cs"]), min_size=1
+)
+bodies = st.lists(body_lines.filter(str.strip), min_size=1, max_size=5).map("\n".join)
+
+
+@given(wanted=versions, body=bodies, other=versions)
+def test_notes_return_exactly_the_versions_section(wanted: str, body: str, other: str) -> None:
+    changelog = f"# Changelog\n\n## [{wanted}] - 2026-01-01\n\n{body}\n\n## [{other}x]\n\nolder\n"
+    assert release.notes(changelog, wanted) == body.strip()
+
+
+@pytest.mark.parametrize(
+    "changelog",
+    ["# Changelog\n", "## [1.0.0]\n\n## [0.9.0]\n\nold\n", "## [1.0.00]\n\nlookalike\n"],
+    ids=["no-section", "empty-section", "near-miss-version"],
+)
+def test_missing_or_empty_notes_fail(changelog: str) -> None:
+    with pytest.raises(ReleaseError, match=r"no non-empty '## \[1\.0\.0\]' section"):
+        release.notes(changelog, "1.0.0")
+
+
+@pytest.mark.parametrize("version", ["1.0", "1.0.0rc1", "v1.0.0", "01.2.x"])
+def test_version_must_be_major_minor_patch(layout: Layout, put: Writer, version: str) -> None:
+    put("python/pyproject.toml", f'[project]\nversion = "{version}"\n')
+    with pytest.raises(ReleaseError, match=r"is not MAJOR\.MINOR\.PATCH"):
+        release.version(layout)
+
+
+def http_error(code: int) -> urllib.error.HTTPError:
+    url, reason = "https://api.github.com/repos/o/r/releases/tags/v1.0.0", "stub"
+    return urllib.error.HTTPError(url, code, reason, Message(), io.BytesIO())
+
+
+@pytest.fixture
+def ci_env(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("GITHUB_REPOSITORY", "o/r")
+    monkeypatch.setenv("GH_TOKEN", "t")
+
+
+@pytest.mark.parametrize(("status", "expected"), [(200, True), (404, False)])
+@pytest.mark.usefixtures("ci_env")
+def test_released_asks_the_api(
+    monkeypatch: pytest.MonkeyPatch, status: int, expected: bool
+) -> None:
+    asked: list[str] = []
+
+    def urlopen(request: urllib.request.Request, timeout: float) -> io.BytesIO:
+        asked.append(request.full_url)
+        if status != 200:
+            raise http_error(status)
+        return io.BytesIO(b"{}")
+
+    monkeypatch.setattr(release.urllib.request, "urlopen", urlopen)
+    assert release.released("v1.0.0") is expected
+    assert asked == ["https://api.github.com/repos/o/r/releases/tags/v1.0.0"]
+
+
+@pytest.mark.usefixtures("ci_env")
+def test_released_fails_loudly_on_other_errors(monkeypatch: pytest.MonkeyPatch) -> None:
+    def urlopen(request: object, timeout: float) -> io.BytesIO:
+        raise http_error(500)
+
+    monkeypatch.setattr(release.urllib.request, "urlopen", urlopen)
+    with pytest.raises(urllib.error.HTTPError, match="stub") as raised:
+        release.released("v1.0.0")
+    assert raised.value.fp.closed
+
+
+@pytest.mark.usefixtures("ci_env")
+def test_status_and_notes_through_the_cli(
+    repo: Path, put: Writer, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    put("python/pyproject.toml", '[project]\nversion = "1.2.3"\n')
+    put("CHANGELOG.md", "# Changelog\n\n## [1.2.3]\n\n- Fixed it.\n")
+    monkeypatch.setattr(release, "released", lambda tag: tag == "v1.2.3")
+    assert main(["python", "release", "status", "--root", str(repo)]) == 0
+    assert capsys.readouterr().out == "version=1.2.3\nreleased=true\n"
+    assert main(["python", "release", "notes", "--root", str(repo)]) == 0
+    assert capsys.readouterr().out == "- Fixed it.\n"
+
+
+def test_flat_layout_reads_the_root_pyproject(repo: Path, put: Writer) -> None:
+    put("pyproject.toml", '[project]\nversion = "0.1.0"\n')
+    assert release.version(Layout(facts.load(repo), "flat")) == "0.1.0"
+
+
+# --- smoke ------------------------------------------------------------------------------------
+
+
+class FakeDocker:
+    """Answers docker subcommands; records every call."""
+
+    def __init__(self, health: list[str], reply: object) -> None:
+        self.health = health
+        self.reply = reply
+        self.calls: list[tuple[str, ...]] = []
+
+    def __call__(self, *args: str) -> str:
+        self.calls.append(args)
+        match args[0]:
+            case "run":
+                return "c1"
+            case "inspect":
+                return json.dumps([{"State": {"Health": {"Status": self.health.pop(0)}}}])
+            case "exec":
+                return json.dumps(self.reply)
+            case "logs":
+                return "the logs"
+            case _:
+                return ""
+
+
+MCP_REPLY = {"result": {"serverInfo": {"name": "demo"}}}
+
+
+def test_smoke_builds_probes_and_removes(
+    layout: Layout, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setenv("CHECKOUT_ID", "abc")
+    monkeypatch.setattr(smoke.time, "sleep", lambda _s: None)
+    docker = FakeDocker(["starting", "healthy"], MCP_REPLY)
+    assert smoke.main(layout, docker) == 0
+    root = layout.facts.root
+    assert docker.calls[0] == (
+        "build", "--target", "prod", "--label", f"template-core.checkout={root}",
+        "--tag", "demo-proj:smoke-abc", ".",
+    )  # fmt: skip
+    assert docker.calls[1] == ("run", "--detach", "demo-proj:smoke-abc")
+    assert docker.calls[-1] == ("rm", "--force", "c1")
+    assert capsys.readouterr().out == "healthz: healthy\nmcp: {'name': 'demo'}\n"
+
+
+def test_smoke_skips_mcp_when_the_app_does_not_serve_it(layout: Layout, put: Writer) -> None:
+    text = (layout.facts.root / ".copier-answers.yml").read_text()
+    put(".copier-answers.yml", text + "interfaces:\n- rest\n")
+    docker = FakeDocker(["healthy"], {})
+    assert smoke.main(Layout(facts.load(layout.facts.root)), docker) == 0
+    assert not any(call[0] == "exec" for call in docker.calls)
+
+
+@pytest.mark.parametrize(
+    ("health", "reply", "why"),
+    [
+        (["unhealthy"], MCP_REPLY, "container is unhealthy:\nthe logs"),
+        (["healthy"], {"error": {}}, "MCP initialize returned no serverInfo"),
+    ],
+)
+def test_smoke_failures_still_remove_the_container(
+    layout: Layout, health: list[str], reply: object, why: str
+) -> None:
+    docker = FakeDocker(health, reply)
+    with pytest.raises(SmokeError, match=why):
+        smoke.main(layout, docker)
+    assert docker.calls[-1] == ("rm", "--force", "c1")
+
+
+def test_smoke_times_out(layout: Layout, monkeypatch: pytest.MonkeyPatch) -> None:
+    clock = iter([0.0, smoke.TIMEOUT_S + 1.0])
+    monkeypatch.setattr(smoke.time, "monotonic", lambda: next(clock))
+    with pytest.raises(SmokeError, match="container is starting"):
+        smoke.wait_until_healthy(FakeDocker(["starting"], {}), "c1", sleep=lambda _s: None)
+
+
+def test_smoke_is_for_apps(repo: Path, put: Writer) -> None:
+    text = (repo / ".copier-answers.yml").read_text().replace("kind: app", "kind: library")
+    put(".copier-answers.yml", text)
+    with pytest.raises(SmokeError, match="demo-proj is a library"):
+        smoke.main(Layout(facts.load(repo)), FakeDocker([], {}))
+
+
+def test_docker_runs_in_the_stack_and_fails_loudly(
+    layout: Layout, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    seen: list[dict[str, object]] = []
+
+    def run(argv: list[str], **kwargs: object) -> subprocess.CompletedProcess[str]:
+        seen.append({"argv": argv, **kwargs})
+        code = 0 if argv[1] == "ps" else 2
+        return subprocess.CompletedProcess(argv, code, " out \n", "err")
+
+    monkeypatch.setattr(smoke.subprocess, "run", run)
+    docker = smoke.docker_in(layout.stack)
+    assert docker("ps") == "out"
+    assert seen[0]["cwd"] == layout.stack
+    assert seen[0]["stdin"] == subprocess.DEVNULL
+    with pytest.raises(SmokeError, match=r"docker build failed \(2\):\n out \nerr"):
+        docker("build")
+
+
+# --- api-check --------------------------------------------------------------------------------
+
+
+def test_api_check_without_a_tag(layout: Layout, capsys: pytest.CaptureFixture[str]) -> None:
+    assert api_check.main(layout) == 0
+    assert capsys.readouterr().out == "api-check: no release tag yet, so no API to break\n"
+
+
+def test_api_check_runs_griffe_against_the_newest_tag(
+    repo: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    git(repo, "add", "-A")
+    git(repo, "commit", "--quiet", "-m", "x")
+    for tag in ("v0.9.0", "v0.10.0", "w1"):
+        git(repo, "tag", tag)
+    calls: list[list[str]] = []
+    real = subprocess.run
+
+    def run(argv: list[str], **kwargs: object) -> subprocess.CompletedProcess[str]:
+        if argv[0] == "git":
+            return real(argv, cwd=repo, capture_output=True, text=True, check=True)
+        calls.append(argv)
+        return subprocess.CompletedProcess(argv, 3)
+
+    monkeypatch.setattr(api_check.subprocess, "run", run)
+    assert main(["python", "api-check", "--root", str(repo)]) == 3
+    assert capsys.readouterr().out == "api-check: demo_proj against v0.10.0\n"
+    assert calls == [
+        [
+            "uv", "run", "--directory", str(repo / "python"), "griffe", "check", "demo_proj",
+            "--search", "src", "--against", "v0.10.0", "--verbose",
+        ]
+    ]  # fmt: skip
+
+
+def test_api_check_flat_layout_runs_from_the_root(layout: Layout) -> None:
+    flat = Layout(layout.facts, "flat")
+    assert api_check.command(flat, "v1.0.0")[:4] == ["uv", "run", "--directory", str(flat.stack)]

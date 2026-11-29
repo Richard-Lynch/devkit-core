@@ -1,0 +1,29 @@
+{
+  "template_owned": [
+    ".copier-answers.yml",
+    ".claude/**",
+    ".devcontainer/**",
+    ".githooks/**",
+    ".github/repo-settings.json",
+    ".github/rulesets/**",
+    ".github/workflows/**",
+    ".dockerignore",
+    ".editorconfig",
+    ".gitattributes",
+    ".gitignore",
+    ".hadolint.yaml",
+    ".pre-commit-config.yaml",
+    ".python-version",
+    "Dockerfile",
+    "Makefile",
+    "astgrep/**",
+    "make/**",
+    "renovate.json5",
+    "sgconfig.yml",
+    "tools/**",
+    "zizmor.yml"
+  ],
+  "shipped": ["src/**", "pyproject.toml"],
+  "pin_files": [],
+  "pin_line": "^$"
+}

@@ -1,0 +1,35 @@
+// managed by template-python-app: the image is the Dockerfile's `dev` stage, the same one CI runs every job in.
+// One container per checkout (worktrees included): the checkout is mounted at its host path (so a
+// worktree's git metadata resolves; tools/dev.py also mounts the main checkout's .git), the venv
+// volume is per container, and dev ports are published on loopback with Docker-assigned host ports
+// (`make urls`), so parallel checkouts never collide.
+{
+  "name": "devkit-core",
+  "build": { "dockerfile": "../Dockerfile", "context": "..", "target": "dev" },
+  "workspaceMount": "source=${localWorkspaceFolder},target=${localWorkspaceFolder},type=bind",
+  "workspaceFolder": "${localWorkspaceFolder}",
+  "remoteUser": "dev",
+  "containerEnv": { "CHECKOUT_ID": "${devcontainerId}" },
+  "mounts": [
+    "source=venv-${devcontainerId},target=/opt/venv,type=volume",
+    "source=uv-cache,target=/cache/uv,type=volume"
+  ],
+  "postCreateCommand": "make setup",
+  "customizations": {
+    "vscode": {
+      "extensions": [
+        "charliermarsh.ruff",
+        "meta.pyrefly",
+        "ms-python.python",
+        "tamasfe.even-better-toml"
+      ],
+      "settings": {
+        "python.defaultInterpreterPath": "/opt/venv/bin/python",
+        "python.testing.pytestEnabled": true,
+        "ruff.importStrategy": "fromEnvironment",
+        "editor.formatOnSave": true,
+        "[python]": { "editor.defaultFormatter": "charliermarsh.ruff" }
+      }
+    }
+  }
+}

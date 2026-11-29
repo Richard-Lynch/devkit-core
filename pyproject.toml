@@ -1,0 +1,157 @@
+# [project] and the runtime dependencies are the project's. Every [tool.*] table, [build-system]
+# and the dev/docs groups are managed by template-python-app: change them in the template (F3).
+[project]
+name = "devkit-core"
+version = "0.1.0"
+description = "Versioned behaviour for template-core repos: the dk CLI"
+readme = "README.md"
+requires-python = ">=3.13"
+classifiers = [
+  "Programming Language :: Python :: 3 :: Only",
+  "Programming Language :: Python :: 3.13",
+  "Programming Language :: Python :: 3.14",
+  "Programming Language :: Python :: 3.15",
+  "Typing :: Typed",
+]
+# Stdlib only, on purpose: dk is installed from a git SHA, which is not hash-locked (spike S5).
+dependencies = []
+
+[project.scripts]
+dk = "devkit_core.cli:main"
+
+[dependency-groups]
+dev = [
+  "actionlint-py>=1.7",
+  "ast-grep-cli>=0.51",
+  "check-jsonschema>=0.39",
+  "deptry>=0.25",
+  "dirty-equals>=0.11",
+  "griffe>=2.4",
+  "hypothesis>=6.170",
+  "inline-snapshot>=0.37",
+  "json5>=0.12", # lets check-jsonschema read renovate.json5
+  "pyrefly>=1.5",
+  "pytest>=9.2",
+  "pytest-cov>=7.1",
+  "pytest-randomly>=5.1",
+  "pytest-xdist>=3.8",
+  "ruff>=0.17",
+  "time-machine>=3.6",
+  "typos>=1.52",
+  "zizmor>=1.32",
+]
+
+[build-system]
+# Wide on purpose: a host uv outside the range would fetch uv_build from PyPI (spike S5).
+requires = ["uv_build>=0.9,<1"]
+build-backend = "uv_build"
+
+[tool.uv]
+required-version = ">=0.13"
+exclude-newer = "7 days" # cooldown; equals renovate minimumReleaseAge (D2)
+
+[tool.uv.build-backend]
+module-name = "devkit_core"
+
+[tool.ruff]
+line-length = 100
+
+[tool.ruff.lint]
+select = ["ALL"]
+ignore = [
+  "COM812", # formatter owns trailing commas
+  "CPY",    # no copyright headers
+  "D1",     # missing-docstring family: docstrings where they add something
+  "FIX",    # TODOs allowed when TD-compliant
+  "ISC001", # formatter owns implicit string concatenation
+  "TC",     # FastAPI, FastMCP and Pydantic read annotations at runtime; on 3.14 (lazy annotations)
+            # TC would move their imports under TYPE_CHECKING and break them (D25)
+]
+preview = true
+explicit-preview-rules = true
+extend-select = ["DOC", "RUF100", "RUF103", "RUF105", "RUF106"]
+
+[tool.ruff.lint.pydocstyle]
+convention = "google"
+
+[tool.ruff.lint.flake8-tidy-imports]
+ban-relative-imports = "all"
+
+[tool.ruff.lint.flake8-tidy-imports.banned-api]
+"datetime.datetime.utcnow".msg = "Use datetime.now(UTC)"
+"httpx".msg = "Use httpx2 (httpx is unmaintained)"
+"os.environ".msg = "Read config via Settings (pydantic-settings)"
+"os.getenv".msg = "Read config via Settings (pydantic-settings)"
+"pandas".msg = "Use polars (pandas only at library boundaries)"
+"requests".msg = "Use httpx2"
+"typing.cast".msg = "No cast: narrow with isinstance or validate with a model"
+
+[tool.ruff.lint.mccabe]
+max-complexity = 10
+
+[tool.ruff.lint.pylint]
+max-args = 6
+max-branches = 12
+
+[tool.ruff.lint.flake8-bugbear]
+extend-immutable-calls = ["fastapi.Depends", "fastapi.Header", "fastapi.Path", "fastapi.Query"]
+
+[tool.ruff.lint.pep8-naming]
+classmethod-decorators = ["pydantic.field_validator", "pydantic.model_validator"]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**" = ["ANN", "ARG", "D", "FBT", "PLR2004", "S101", "S603", "S607", "SLF001"]
+"**/cli.py" = ["T20"]
+# Standalone stdlib scripts (host or CI side, not the app): fixed argv to git/docker/gh (S603/S606/S607),
+# print is their output, asserts narrow API JSON, and they read their own env vars, not Settings.
+"tools/**" = ["INP001", "S101", "S603", "S606", "S607", "T20", "TID251"]
+".githooks/*" = ["INP001", "S606"]
+# dk is a stdlib CLI: it runs fixed argv to git/gh/docker/uv/copier (S603/S607) and prints its
+# results (T20).
+"src/devkit_core/**" = ["S603", "S607", "T20"]
+
+[tool.ruff.format]
+docstring-code-format = true
+
+[tool.pyrefly]
+search-path = ["src", "."] # `tests` is importable, as under pytest
+project-includes = ["src", "tests", "tools"]
+
+[tool.pyrefly.errors]
+deprecated = "error" # warnings do not fail a check, so promote the ones that matter
+
+[tool.inline-snapshot]
+# `--inline-snapshot=fix|create` writes code Ruff already accepts.
+format-command = "ruff format --stdin-filename {filename}"
+
+[tool.pytest]
+minversion = "9.0"
+strict = true
+testpaths = ["tests"]
+# At most 8 workers: each is ~300 MB (FastAPI, Polars, DuckDB...), so one per core on a big machine
+# risks crashed workers when Docker's memory is short, and a suite this size gains nothing past 8.
+addopts = [
+  "-ra",
+  "-n",
+  "auto",
+  "--maxprocesses=8",
+  "--cov",
+  "--cov-branch",
+  "--cov-report=term-missing",
+]
+filterwarnings = ["error"]
+
+[tool.coverage.run]
+source = ["src"]
+branch = true
+# An xdist worker whose tests only touch import-time code (models, settings) records nothing and warns;
+# the combined report's fail_under still fails a run that measured nothing.
+disable_warnings = ["no-data-collected"]
+
+[tool.coverage.report]
+fail_under = 95
+skip_covered = true
+exclude_also = ["@overload", "if TYPE_CHECKING:", "raise NotImplementedError"]
+
+[tool.deptry]
+known_first_party = ["devkit_core"]

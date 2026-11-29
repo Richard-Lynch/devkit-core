@@ -1,0 +1,134 @@
+# devkit-core
+
+Versioned behaviour for template-core repos: the `dk` CLI.
+
+Repos generated from [template-core](https://github.com/Richard-Lynch/template-core) copy only their
+host bootstrap (`tools/dev.py`, the make bridge). Everything else they _do_ (list targets, check
+GitHub settings, validate their self-describing docs, keep module dependencies honest, scaffold
+modules, smoke-test images, classify releases) is `dk`, pinned by commit SHA, so every repo runs
+the same tested behaviour and takes fixes through one Renovate bump.
+
+- **Stdlib only, zero runtime dependencies.** A git install is not hash-locked, so dk installs
+  nothing else. Where it needs a project tool (copier, ruff, griffe) it runs it in the project's
+  own venv (`uv run --directory python ...`).
+- **Reads the repo, not flags.** Every command reads `project_name`, `package_name`, `kind` and
+  `stacks` (absent: `[python]`) from `.copier-answers.yml` at `--root` (default: the top of the git
+  checkout holding the current directory).
+- **Shipped through git tags only** (no PyPI). Python >= 3.13.
+
+## Install
+
+Pin a commit SHA with the version as a comment: a SHA is fully cached, while a tag re-resolves the
+remote on every run.
+
+```bash
+# in a dev image (template-core's Dockerfile does this, Renovate-annotated)
+uv tool install git+https://github.com/Richard-Lynch/devkit-core@<sha>  # vX.Y.Z
+
+# on the host, for what must not run in the container (an admin gh token for `repo apply`)
+uvx --from git+https://github.com/Richard-Lynch/devkit-core@<sha> --python 3.14 dk repo apply
+```
+
+## Commands
+
+Every command takes `--root DIR` and `--layout stack|flat` (Python under `python/`, the default,
+or at the repo root as before template-core v2). Errors are one line on stderr, exit 1.
+
+| Command                                        | What it does                                                                                                                                                                                            |
+| ---------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `dk help MAKEFILE...`                          | list the make targets documented with `## ` (`make help`)                                                                                                                                               |
+| `dk repo check` / `apply`                      | compare / apply `.github/rulesets/*.json` (one ruleset per file; GitHub layers them) and `.github/repo-settings.json`; only declared fields count as drift. Needs an admin `gh`, so it runs on the host |
+| `dk docs check`                                | REPO.md, every PURPOSE.md and MODULE.md valid; `committed: false` dirs gitignored but for their PURPOSE.md; REPO.md `stacks` = the answers'; the index fresh                                            |
+| `dk docs index`                                | rewrite REPO.md's generated index (`make docs-index`)                                                                                                                                                   |
+| `dk docs schema repo\|purpose\|module`         | print a schema, e.g. for check-jsonschema in CI                                                                                                                                                         |
+| `dk deps show`                                 | each module's declared and actual dependencies (`make deps`)                                                                                                                                            |
+| `dk deps check [--module M]`                   | fail on a stale `depends_on` or a forbidden import, with file:line and the fix                                                                                                                          |
+| `dk deps sync [--module M]`                    | write `depends_on` from the imports: its only writer (`make deps-sync`)                                                                                                                                 |
+| `dk module new NAME [--description D] [--db]`  | render `<stack>/scaffold/module` with copier, register it in registry.py, format (`make module`)                                                                                                        |
+| `dk python smoke`                              | build the prod image, wait for healthy, probe `/mcp`, remove it (apps)                                                                                                                                  |
+| `dk python api-check`                          | griffe: fail on a public-API break since the newest `v*` tag                                                                                                                                            |
+| `dk python release status\|notes`              | release facts for CI: version + released?, the CHANGELOG section                                                                                                                                        |
+| `dk release classify [--rules F] [--base REF]` | the diff since the last tag: `pin-bump-only` (exit 0, auto-tag), `shipped-surface` (1, manual release), `template-update-only` / `none` (2, refuse)                                                     |
+
+### Module rules (`dk deps`)
+
+`depends_on` in MODULE.md is derived, never edited. `check` fails when it is stale ("run `make
+deps-sync`") and on imports sync cannot fix: reaching into another module other than through its
+`ports`, `common` importing a module (`common` itself is implicit and never listed), a cycle, a
+layer importing upwards (`domain` < `ports` < `adapters`), a framework in `domain`.
+
+### Release classification
+
+Rules live in `.github/release-rules.json` (this repo's is an example):
+
+```json
+{
+  "template_owned": ["globs the template writes, + .copier-answers.yml"],
+  "shipped": ["globs consumers receive"],
+  "pin_files": ["globs that hold pins"],
+  "pin_line": "a regex every changed line of a pin file must match"
+}
+```
+
+Template-owned paths are claimed first, then pin-only changes, then shipped globs. Any error
+refuses (exit 2), so a broken rules file never tags. A repo releases only when what its consumers
+receive changes, so template updates never cascade into release cycles.
+
+## Frontmatter docs
+
+`REPO.md` (root), `PURPOSE.md` (every top-level non-dot directory) and `MODULE.md` (every module)
+start with a `---` block in a **flat YAML subset**, which dk parses with the stdlib and GitHub
+renders as a table:
+
+```markdown
+---
+name: hello
+summary: "Says hello: politely" # quote values YAML would misread
+owner: template
+status: example
+depends_on: [] # written by `make deps-sync` only
+interfaces: [rest, mcp]
+---
+
+# hello
+```
+
+One `key: value` per line; a value is a scalar or a one-line flow list. Comments and blank lines are
+fine. Nesting, block lists, multi-line strings, anchors and duplicate keys are rejected with
+`file:line`. Scalars resolve as YAML 1.2's core schema does, so dk and a full YAML parser always
+agree (`true` is a bool, `1.0` a number, `yes` a string); a plain value YAML would read differently
+(`a: b`, `#x`, `[x`) must be quoted, and dk says so.
+
+The JSON Schemas (2020-12) ship in the package (`dk docs schema KIND`); dk validates with a small
+stdlib validator, and its tests cross-check every case against check-jsonschema:
+
+| Doc        | Fields (all required)                                                                                                                                                              |
+| ---------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| REPO.md    | `name`, `summary`, `owner`, `stacks` (= the answers'), `entrypoints`                                                                                                               |
+| PURPOSE.md | `name` (= the directory), `purpose`, `owner` (template\|project), `committed` (bool), `contents`                                                                                   |
+| MODULE.md  | `name` (= the directory, `^[a-z][a-z0-9_]*$`), `summary`, `owner` (template\|project), `status` (example\|active\|deprecated), `depends_on`, `interfaces` (rest\|mcp\|cli\|worker) |
+
+REPO.md holds the generated index between `<!-- dk:index:start -->` and `<!-- dk:index:end -->`:
+every directory with its PURPOSE.md `purpose`, every module with its summary and `depends_on`.
+
+## Develop
+
+Generated from template-core (v1.2.2, library); `.copier-answers.yml` records it. Host needs:
+docker, python3 and node (for the devcontainer CLI). Everything else runs in this checkout's
+devcontainer, the same one CI uses.
+
+```bash
+make up         # build/start the devcontainer (postCreate: `make setup` = deps + git hooks)
+make            # list targets; on the host every target runs in this checkout's container
+make check      # the gate: prek hooks, ast-grep rule tests, deptry, pyrefly, pytest + coverage
+make fix        # format + autofix
+make test-on PYTHON=3.13 # tests on another interpreter of the support window
+```
+
+`main` is protected: changes land by squash-merged PR once CI is green. Repository settings are
+code in `.github/`: `make repo-check`, `make repo-apply`.
+
+## Release
+
+Bump `[project].version`, add its `CHANGELOG.md` section, merge, then tag the merge commit `vX.Y.Z`
+(the `version-tags` ruleset makes tags immutable). Consumers pin the tag's commit SHA.
