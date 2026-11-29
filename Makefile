@@ -61,7 +61,7 @@ build: ## sdist + wheel into dist/
 	uv build
 
 api-check: ## fail on a breaking public-API change since the last release tag (griffe)
-	uv run python tools/api_check.py
+	uv run dk python api-check --layout flat
 
 -include project.mk
 endif

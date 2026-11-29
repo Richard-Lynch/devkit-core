@@ -111,6 +111,19 @@ stdlib validator, and its tests cross-check every case against check-jsonschema:
 REPO.md holds the generated index between `<!-- dk:index:start -->` and `<!-- dk:index:end -->`:
 every directory with its PURPOSE.md `purpose`, every module with its summary and `depends_on`.
 
+## Design notes
+
+- **Rendered with `features=[]`.** template-core's default features (cli, http, data) bring
+  typer, httpx2 and polars; dk must have zero runtime dependencies, so the CLI is stdlib
+  `argparse`.
+- **Release rules default to `.github/release-rules.json`** (`--rules` overrides it); this repo
+  ships its own, with `src/**` and `pyproject.toml` as the shipped surface.
+- **Names:** MODULE.md `name` and `depends_on` use `^[a-z][a-z0-9_]*$` (importable, never coerced
+  by YAML). REPO.md and PURPOSE.md `name` also allow `-`, since project and directory names do
+  (`devkit-core`). PURPOSE.md `name` must equal its directory, like MODULE.md's.
+- **Self-hosted:** `make api-check` runs this checkout's own `dk python api-check --layout flat`.
+  The template-rendered `tools/api_check.py` and `tools/release.py` are gone (no PyPI release).
+
 ## Develop
 
 Generated from template-core (v1.2.2, library); `.copier-answers.yml` records it. Host needs:
