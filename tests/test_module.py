@@ -48,6 +48,9 @@ package_name:
 db:
   type: bool
   default: false
+interfaces:
+  type: yaml
+  default: [rest, mcp]
 """
 MODULE_DIR = "src/[[ package_name ]]/modules/[[ name ]]"
 SCAFFOLD = {
@@ -55,6 +58,8 @@ SCAFFOLD = {
     "src/[[ package_name ]]/modules/[[ name ]]/__init__.py": "",
     f"{MODULE_DIR}/module.py.tmpl": 'DESCRIPTION = "[[ description ]]"\n',
     "src/[[ package_name ]]/modules/[[ name ]]/adapters/[% if db %]db.py[% endif %]": "",
+    f"{MODULE_DIR}/adapters/[% if 'mcp' in interfaces %]mcp.py[% endif %]": "",
+    f"{MODULE_DIR}/adapters/[% if 'rest' in interfaces %]rest.py[% endif %]": "",
     "tests/modules/[[ name ]]/test_mcp.py.tmpl": "def test_[[ name ]]() -> None: ...\n",
 }
 REGISTRY = """\
@@ -239,3 +244,47 @@ def test_ruff_runs_in_the_project_venv(app: Path, monkeypatch: pytest.MonkeyPatc
         [*uv, "check", "--fix", "--select", "I", "--quiet", str(app / "x.py")],
         [*uv, "format", "--quiet", str(app / "x.py")],
     ]
+
+
+def adapters(root: Path, name: str) -> list[str]:
+    base = root / "python" / "src" / PACKAGE / "modules" / name / "adapters"
+    return sorted(path.name for path in base.iterdir())
+
+
+@pytest.mark.parametrize(
+    ("answer", "expected"),
+    [
+        ("interfaces:\n- rest\n", ["rest.py"]),
+        ("interfaces:\n- mcp\n- rest\n", ["mcp.py", "rest.py"]),
+        ("interfaces: []\n", []),
+        ("", ["mcp.py", "rest.py"]),  # no answer: the scaffold's own default
+    ],
+    ids=["rest-only", "both", "none", "unanswered"],
+)
+def test_the_module_serves_the_apps_interfaces(app: Path, answer: str, expected: list[str]) -> None:
+    answers = app / ".copier-answers.yml"
+    answers.write_text(answers.read_text() + answer)
+    Scaffold(Layout(facts.load(app))).add("notes", "")
+    assert adapters(app, "notes") == expected
+
+
+def test_interfaces_go_to_copier_as_a_yaml_list(app: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    answers = app / ".copier-answers.yml"
+    answers.write_text(answers.read_text() + "interfaces:\n- rest\n- cli\n")
+    calls: list[list[str]] = []
+
+    def run(argv: list[str], **_: object) -> subprocess.CompletedProcess[str]:
+        calls.append(argv)
+        return subprocess.CompletedProcess(argv, 0, "", "")
+
+    monkeypatch.setattr(module.subprocess, "run", run)
+    Scaffold(Layout(facts.load(app))).copier("notes", "", db=False)
+    assert 'interfaces=["rest", "cli"]' in calls[0]
+
+
+def test_a_core_only_repo_cannot_add_a_module(
+    repo: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    (repo / ".copier-answers.yml").write_text("project_name: infra\nstacks: [db]\n")
+    assert main(["module", "new", "notes", "--root", str(repo)]) == 1
+    assert "has no package_name: this command works on the python stack" in capsys.readouterr().err

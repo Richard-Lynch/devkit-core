@@ -3,6 +3,9 @@
     dk python release status   print version=<x> and released=<true|false> (for GITHUB_OUTPUT)
     dk python release notes    print the CHANGELOG.md section for [project].version
 
+Both read the stack's pyproject.toml (python/ in the stack layout); notes read python/CHANGELOG.md
+when it exists, else the repo root's.
+
 `released` asks the GitHub API whether release v<version> exists (GH_TOKEN, GITHUB_REPOSITORY). The
 notes must exist and be non-empty: releasing without saying what changed fails here.
 """
@@ -13,6 +16,7 @@ import re
 import tomllib
 import urllib.error
 import urllib.request
+from pathlib import Path
 
 from devkit_core.facts import DkError, Layout
 
@@ -73,11 +77,17 @@ def notes(text: str, wanted: str) -> str:
     return body
 
 
+def changelog(layout: Layout) -> Path:
+    """The stack's own CHANGELOG.md (python/CHANGELOG.md) when it has one, else the repo's."""
+    own = layout.stack / "CHANGELOG.md"
+    return own if own.is_file() else layout.facts.root / "CHANGELOG.md"
+
+
 def main(layout: Layout, action: str) -> int:
     if action == "status":
         current = version(layout)
         print(f"version={current}")
         print(f"released={json.dumps(released(f'v{current}'))}")
     else:
-        print(notes((layout.facts.root / "CHANGELOG.md").read_text(), version(layout)))
+        print(notes(changelog(layout).read_text(), version(layout)))
     return 0

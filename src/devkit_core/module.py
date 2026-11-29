@@ -2,11 +2,13 @@
 
 The module comes from copier: `<stack>/scaffold/module/` is a copier template, rendered one-shot
 (no answers file: the module is the repo's code from then on), and its questions validate NAME and
-DESCRIPTION. dk adds only what copier cannot: the module's two lines in registry.py at its
+DESCRIPTION. The app's `interfaces` answer is passed on, so the module serves what the app does.
+dk adds only what copier cannot: the module's two lines in registry.py at its
 `module:` markers, then Ruff, so the result passes `make check` as generated. It checks everything
 it can before writing anything.
 """
 
+import json
 import re
 import subprocess
 from pathlib import Path
@@ -35,7 +37,7 @@ class Scaffold:
 
     def __init__(self, layout: Layout) -> None:
         self.layout = layout
-        self.package = layout.facts.package_name
+        self.package = layout.facts.require_package()
         self.scaffold = layout.stack / "scaffold" / "module"
         self.registry = layout.package / "registry.py"
         self.main = layout.package / "main.py"
@@ -77,6 +79,9 @@ class Scaffold:
             data["description"] = description
         if db:
             data["db"] = "true"
+        interfaces = self.layout.facts.answers.get("interfaces")
+        if isinstance(interfaces, list):  # the app's, so a rest-only app gets no MCP adapter
+            data["interfaces"] = json.dumps([str(item) for item in interfaces])
         flags = [arg for key, value in data.items() for arg in ("--data", f"{key}={value}")]
         flags += ["--answers-file", ANSWERS_FILE]
         argv = ["copier", "copy", "--defaults", "--quiet", *flags]

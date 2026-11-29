@@ -23,16 +23,17 @@ def last_tag(root: Path) -> str | None:
 
 
 def command(layout: Layout, tag: str) -> list[str]:
-    package = layout.facts.package_name
+    package = layout.facts.require_package()
     search = layout.src.relative_to(layout.stack).as_posix()
     uv = ["uv", "run", "--directory", str(layout.stack)]
     return [*uv, "griffe", "check", package, "--search", search, "--against", tag, "--verbose"]
 
 
 def main(layout: Layout) -> int:
+    package = layout.facts.require_package()  # first: a repo without a package has no API to check
     tag = last_tag(layout.facts.root)
     if tag is None:
         print("api-check: no release tag yet, so no API to break")
         return 0
-    print(f"api-check: {layout.facts.package_name} against {tag}")
+    print(f"api-check: {package} against {tag}")
     return subprocess.run(command(layout, tag), check=False).returncode

@@ -96,10 +96,24 @@ class Facts:
 
     root: Path
     project_name: str
-    package_name: str
+    package_name: str | None  # None in a core-only repo; ask require_package()
     kind: str
     stacks: tuple[str, ...]
     answers: dict[str, Answer]
+
+    def require_package(self) -> str:
+        """The Python import package; only commands that work on Python code ask for it.
+
+        Raises:
+            DkError: the repo has none (a core-only repo, without the python stack).
+        """
+        if self.package_name is None:
+            msg = (
+                f"{ANSWERS} has no package_name: this command works on the python stack, "
+                f"and this repo's stacks are [{', '.join(self.stacks)}]"
+            )
+            raise DkError(msg)
+        return self.package_name
 
     def strings(self, key: str, default: tuple[str, ...] = ()) -> tuple[str, ...]:
         """An answer that is a list of strings (``default`` when absent)."""
@@ -125,24 +139,26 @@ def load(root: Path) -> Facts:
     """Read the repo facts from ``root/.copier-answers.yml``.
 
     Raises:
-        DkError: there is no answers file, or it lacks a fact every command needs.
+        DkError: there is no answers file, it has no project_name, or a fact has the wrong type.
+            A repo without package_name (core only) loads; ``require_package`` raises when used.
     """
     path = root / ANSWERS
     if not path.is_file():
         msg = f"{path}: not found; dk works in a repo generated from template-core"
         raise DkError(msg)
     answers = parse_answers(path.read_text())
-    required = {}
-    for key in ("project_name", "package_name"):
-        value = answers.get(key)
-        if not isinstance(value, str) or not value:
-            msg = f"{path}: {key} is missing or not a string"
-            raise DkError(msg)
-        required[key] = value
+    project = answers.get("project_name")
+    if not isinstance(project, str) or not project:
+        msg = f"{path}: project_name is missing or not a string"
+        raise DkError(msg)
+    package = answers.get("package_name")
+    if package is not None and (not isinstance(package, str) or not package):
+        msg = f"{path}: package_name is not a string"
+        raise DkError(msg)
     return Facts(
         root=root,
-        project_name=required["project_name"],
-        package_name=required["package_name"],
+        project_name=project,
+        package_name=package,
         kind=str(answers.get("kind") or "app"),
         stacks=strings(answers, "stacks", DEFAULT_STACKS),
         answers=answers,
@@ -167,7 +183,7 @@ class Layout:
 
     @property
     def package(self) -> Path:
-        return self.src / self.facts.package_name
+        return self.src / self.facts.require_package()
 
     @property
     def modules(self) -> Path:

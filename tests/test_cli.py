@@ -7,7 +7,9 @@ from pathlib import Path
 import pytest
 
 from devkit_core import __version__
+from devkit_core import repo as repo_module
 from devkit_core.cli import HANDLERS, main, parser
+from devkit_core.facts import DkError
 
 
 def test_version(capsys: pytest.CaptureFixture[str]) -> None:
@@ -78,3 +80,29 @@ def test_python_dash_m(repo: Path) -> None:
     )
     assert result.returncode == 0
     assert '"title": "REPO.md frontmatter"' in result.stdout
+
+
+def test_package_commands_refuse_a_core_only_repo_when_invoked(
+    repo: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    (repo / ".copier-answers.yml").write_text("project_name: infra\nstacks: [db]\n")
+    for argv in (["deps", "check"], ["python", "api-check"]):
+        assert main([*argv, "--root", str(repo)]) == 1
+        assert "has no package_name" in capsys.readouterr().err
+
+
+def test_help_and_repo_need_no_package(
+    repo: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    (repo / ".copier-answers.yml").write_text("project_name: infra\nstacks: []\n")
+    (repo / "Makefile").write_text("up: ## start\n")
+    assert main(["help", str(repo / "Makefile"), "--root", str(repo)]) == 0
+    capsys.readouterr()
+
+    def name(_self: repo_module.GitHub) -> str:
+        msg = "reached gh"
+        raise DkError(msg)
+
+    monkeypatch.setattr(repo_module.GitHub, "name", name)
+    assert main(["repo", "check", "--root", str(repo)]) == 1
+    assert capsys.readouterr().err == "dk: reached gh\n"

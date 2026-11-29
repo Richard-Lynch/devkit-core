@@ -13,7 +13,8 @@ the same tested behaviour and takes fixes through one Renovate bump.
   own venv (`uv run --directory python ...`).
 - **Reads the repo, not flags.** Every command reads `project_name`, `package_name`, `kind` and
   `stacks` (absent: `[python]`) from `.copier-answers.yml` at `--root` (default: the top of the git
-  checkout holding the current directory).
+  checkout holding the current directory). A core-only repo has no `package_name`: `docs`, `help`
+  and `repo` work there, and the commands that need a package say so when run.
 - **Shipped through git tags only** (no PyPI). Python >= 3.13.
 
 ## Install
@@ -36,7 +37,7 @@ or at the repo root as before template-core v2). Errors are one line on stderr, 
 
 | Command                                        | What it does                                                                                                                                                                                            |
 | ---------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `dk help MAKEFILE...`                          | list the make targets documented with `## ` (`make help`)                                                                                                                                               |
+| `dk help MAKEFILE...`                          | list the make targets documented with `## ` (`make help`), under a usage line naming the variables their recipes read                                                                                                                                               |
 | `dk repo check` / `apply`                      | compare / apply `.github/rulesets/*.json` (one ruleset per file; GitHub layers them) and `.github/repo-settings.json`; only declared fields count as drift. Needs an admin `gh`, so it runs on the host |
 | `dk docs check`                                | REPO.md, every PURPOSE.md and MODULE.md valid; `committed: false` dirs gitignored but for their PURPOSE.md; REPO.md `stacks` = the answers'; the index fresh                                            |
 | `dk docs index`                                | rewrite REPO.md's generated index (`make docs-index`)                                                                                                                                                   |
@@ -44,10 +45,10 @@ or at the repo root as before template-core v2). Errors are one line on stderr, 
 | `dk deps show`                                 | each module's declared and actual dependencies (`make deps`)                                                                                                                                            |
 | `dk deps check [--module M]`                   | fail on a stale `depends_on` or a forbidden import, with file:line and the fix                                                                                                                          |
 | `dk deps sync [--module M]`                    | write `depends_on` from the imports: its only writer (`make deps-sync`)                                                                                                                                 |
-| `dk module new NAME [--description D] [--db]`  | render `<stack>/scaffold/module` with copier, register it in registry.py, format (`make module`)                                                                                                        |
+| `dk module new NAME [--description D] [--db]`  | render `<stack>/scaffold/module` with copier (passing the app's `interfaces`), register it in registry.py, format (`make module`)                                                                                                        |
 | `dk python smoke`                              | build the prod image, wait for healthy, probe `/mcp`, remove it (apps)                                                                                                                                  |
 | `dk python api-check`                          | griffe: fail on a public-API break since the newest `v*` tag                                                                                                                                            |
-| `dk python release status\|notes`              | release facts for CI: version + released?, the CHANGELOG section                                                                                                                                        |
+| `dk python release status\|notes`              | release facts for CI: version + released?, the CHANGELOG section (`python/CHANGELOG.md` if present, else the root's)                                                                                                                                        |
 | `dk release classify [--rules F] [--base REF]` | the diff since the last tag: `pin-bump-only` (exit 0, auto-tag), `shipped-surface` (1, manual release), `template-update-only` / `none` (2, refuse)                                                     |
 
 ### Module rules (`dk deps`)
