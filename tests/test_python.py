@@ -105,6 +105,42 @@ def test_status_and_notes_through_the_cli(
     assert capsys.readouterr().out == "- Fixed it.\n"
 
 
+@pytest.mark.parametrize(
+    ("files", "notes"),
+    [
+        ({"python/CHANGELOG.md": "## [1.2.3]\n\n- Stack.\n", "CHANGELOG.md": "x"}, "- Stack."),
+        ({"CHANGELOG.md": "## [1.2.3]\n\n- Root.\n"}, "- Root."),
+    ],
+    ids=["stack-changelog-wins", "root-fallback"],
+)
+def test_notes_prefer_the_stacks_changelog(
+    repo: Path,
+    put: Writer,
+    capsys: pytest.CaptureFixture[str],
+    files: dict[str, str],
+    notes: str,
+) -> None:
+    put("python/pyproject.toml", '[project]\nversion = "1.2.3"\n')
+    put("pyproject.toml", '[project]\nversion = "9.9.9"\n')  # not the stack's: never read
+    for rel, text in files.items():
+        put(rel, text)
+    assert main(["python", "release", "notes", "--root", str(repo)]) == 0
+    assert capsys.readouterr().out == f"{notes}\n"
+
+
+@pytest.mark.usefixtures("ci_env")
+def test_status_reads_the_stacks_pyproject(
+    repo: Path, put: Writer, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    put("python/pyproject.toml", '[project]\nversion = "1.2.3"\n')
+    put("pyproject.toml", '[project]\nversion = "9.9.9"\n')
+    asked: list[str] = []
+    monkeypatch.setattr(release, "released", lambda tag: asked.append(tag) or False)
+    assert main(["python", "release", "status", "--root", str(repo)]) == 0
+    assert capsys.readouterr().out == "version=1.2.3\nreleased=false\n"
+    assert asked == ["v1.2.3"]
+
+
 def test_flat_layout_reads_the_root_pyproject(repo: Path, put: Writer) -> None:
     put("pyproject.toml", '[project]\nversion = "0.1.0"\n')
     assert release.version(Layout(facts.load(repo), "flat")) == "0.1.0"

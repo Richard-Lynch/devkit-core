@@ -240,3 +240,15 @@ def test_git_failure_is_reported(repo: Path, monkeypatch: pytest.MonkeyPatch) ->
 def test_schema_prints_json(capsys: pytest.CaptureFixture[str], kind: str) -> None:
     assert main(["docs", "schema", kind]) == 0
     assert json.loads(capsys.readouterr().out)["title"].startswith(kind.upper())
+
+
+def test_a_core_only_repo_checks_and_indexes_its_docs(
+    repo: Path, put: Writer, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """No package_name, no python stack: docs work, and there are simply no modules."""
+    put(".copier-answers.yml", "project_name: infra\nstacks: []\n")
+    put("REPO.md", REPO_MD.replace("stacks: [python]", "stacks: []"))
+    put("docs/PURPOSE.md", purpose("docs"))
+    assert run(repo, capsys, "index") == (0, "REPO.md: index rewritten\n")
+    assert run(repo, capsys, "check") == (0, "docs: 2 checked, no problem(s)\n")
+    assert "**Modules**" not in (repo / "REPO.md").read_text()

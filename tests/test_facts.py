@@ -61,12 +61,31 @@ def test_load_needs_an_answers_file(tmp_path: Path) -> None:
 
 
 @pytest.mark.parametrize(
-    "text", ["package_name: p\n", "project_name: p\npackage_name: 3\n", "project_name: ''\n"]
+    ("text", "why"),
+    [
+        ("package_name: p\n", "project_name is missing or not a string"),
+        ("project_name: ''\n", "project_name is missing or not a string"),
+        ("project_name: p\npackage_name: 3\n", "package_name is not a string"),
+        ("project_name: p\npackage_name: ''\n", "package_name is not a string"),
+    ],
 )
-def test_load_needs_the_names(tmp_path: Path, text: str) -> None:
+def test_load_needs_a_project_name_and_a_string_package(
+    tmp_path: Path, text: str, why: str
+) -> None:
     (tmp_path / facts.ANSWERS).write_text(text)
-    with pytest.raises(DkError, match="is missing or not a string"):
+    with pytest.raises(DkError, match=why):
         facts.load(tmp_path)
+
+
+def test_a_core_only_repo_loads_and_refuses_only_when_a_package_is_needed(repo: Path) -> None:
+    (repo / facts.ANSWERS).write_text("project_name: infra\nstacks: [db]\n")
+    loaded = facts.load(repo)
+    assert loaded.package_name is None
+    assert loaded.stacks == ("db",)
+    with pytest.raises(DkError, match=r"has no package_name: .* stacks are \[db\]"):
+        loaded.require_package()
+    with pytest.raises(DkError, match="has no package_name"):
+        _ = Layout(loaded).package
 
 
 def test_a_list_answer_that_is_not_a_list_fails(repo: Path) -> None:

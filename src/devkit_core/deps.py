@@ -70,7 +70,7 @@ def modules(layout: Layout) -> list[str]:
 
 def scan(layout: Layout) -> Graph:
     graph = Graph()
-    prefix = f"{layout.facts.package_name}.modules"
+    prefix = f"{layout.facts.require_package()}.modules"
     for module in modules(layout):
         graph.actual[module] = set()
         base = layout.modules / module

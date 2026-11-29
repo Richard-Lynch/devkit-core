@@ -95,6 +95,8 @@ def top_dirs(root: Path) -> list[Path]:
 def module_dirs(layout: Layout) -> list[Path]:
     """Module directories under each stack's ``src/<pkg>/modules`` (not ``_x`` or ``.x``)."""
     facts = layout.facts
+    if facts.package_name is None:
+        return []  # a core-only repo: no Python package, so no modules
     if layout.name == "flat":
         bases = [layout.modules]
     else:

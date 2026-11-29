@@ -4,6 +4,21 @@ Releasing is merging a PR that bumps `[project].version` and adds its section he
 merge commit `v<version>` (git tags only; no PyPI).
 Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions: [SemVer](https://semver.org).
 
+## [0.1.1]
+
+### Fixed
+
+- `dk module new` passes the app's `interfaces` answer to the scaffold (`--data
+  interfaces=[...]`), so a rest-only app no longer gets an MCP adapter.
+- `dk python release notes` reads the stack's `python/CHANGELOG.md` when it exists, falling back
+  to the root `CHANGELOG.md`; `notes` and `status` read the version from the stack's
+  `pyproject.toml` (`python/` in the stack layout).
+- A core-only repo (no `package_name`, no python stack) is no longer refused: `dk docs`, `dk help`
+  and `dk repo` work without a package, and the commands that need one (`deps`, `module`,
+  `python api-check`) say so when invoked.
+- `dk help` derives its usage line from the Makefiles: the variables the documented targets'
+  recipes read (`$(NAME)`, `$(value NAME)`), not a fixed list.
+
 ## [0.1.0]
 
 ### Added
