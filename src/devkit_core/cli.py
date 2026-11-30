@@ -13,6 +13,10 @@ from devkit_core import __version__, classify, deps, docs, facts, make_help, mod
 from devkit_core.facts import DkError, Layout
 from devkit_core.python import api_check, release, smoke
 
+# The Python API griffe checks (`make api-check`): dk's contract is its CLI and schemas, so the
+# only public object is the console script's entry point; the rest of the package is internal.
+__all__ = ["main"]
+
 type Handler = Callable[[argparse.Namespace], int]
 
 
@@ -35,8 +39,9 @@ HANDLERS: dict[str, Handler] = {
     "deps check": lambda a: deps.check(layout_of(a), a.module),
     "deps sync": lambda a: deps.sync(layout_of(a), a.module),
     "module new": lambda a: module.main(layout_of(a), a.name, a.description, db=a.db),
+    "module remove": lambda a: module.remove(layout_of(a), a.name, keep_code=a.keep_code),
     "python smoke": lambda a: smoke.main(layout_of(a)),
-    "python api-check": lambda a: api_check.main(layout_of(a)),
+    "python api-check": lambda a: api_check.main(layout_of(a), a.objects),
     "python release": lambda a: release.main(layout_of(a), a.action),
     "release classify": lambda a: classify.main(root_of(a), a.rules, a.base),
 }
@@ -92,7 +97,7 @@ def parser() -> argparse.ArgumentParser:
             "--module", help="only this module"
         )
 
-    module_group = commands.add_parser("module", help="add a module").add_subparsers(
+    module_group = commands.add_parser("module", help="add or remove a module").add_subparsers(
         dest="module_action", required=True, metavar="ACTION"
     )
     new = sub(
@@ -101,6 +106,16 @@ def parser() -> argparse.ArgumentParser:
     new.add_argument("name", metavar="NAME")
     new.add_argument("--description", default="", help="one line for the module (copier's)")
     new.add_argument("--db", action="store_true", help="with a database repository")
+    remove = sub(
+        module_group.add_parser,
+        "remove",
+        "remove a module's code, tests and registration (idempotent)",
+        "module remove",
+    )
+    remove.add_argument("name", metavar="NAME")
+    remove.add_argument(
+        "--keep-code", action="store_true", help="only unregister it; keep its code and tests"
+    )
 
     python_group = commands.add_parser("python", help="the Python stack").add_subparsers(
         dest="python", required=True, metavar="ACTION"
@@ -111,6 +126,11 @@ def parser() -> argparse.ArgumentParser:
         "api-check",
         "fail on a public-API break since the last tag",
         "python api-check",
+    ).add_argument(
+        "objects",
+        nargs="*",
+        metavar="MODULE",
+        help="check only these modules of the package (default: all of it)",
     )
     sub(python_group.add_parser, "release", "release facts for CI", "python release").add_argument(
         "action", choices=["status", "notes"]

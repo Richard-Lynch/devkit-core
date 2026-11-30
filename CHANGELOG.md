@@ -4,6 +4,29 @@ Releasing is merging a PR that bumps `[project].version` and adds its section he
 merge commit `v<version>` (git tags only; no PyPI).
 Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions: [SemVer](https://semver.org).
 
+## [0.2.0]
+
+### Added
+
+- `dk module remove NAME [--keep-code]` (for template-core's `make module-remove`, lifecycle L9a): deletes the module's
+  code and tests (unless `--keep-code`), removes its import (however Ruff wrapped it) and its
+  `build_NAME(),` call from registry.py, then rewrites REPO.md's index so `make lint` is not left
+  stale. Idempotent: whatever is already gone is skipped, so it finishes a removal copier started
+  (the template turning its example off deletes `hello/` but not the registry). It refuses
+  `common`, a module another module still imports, and a registry line it did not write, changing
+  nothing; both layouts.
+- `dk deps`: an optional fourth layer, `application`, between `ports` and `adapters` (ranks: domain
+  0, ports 1, application 2, adapters 3); like `domain` it must stay framework-free. Modules
+  without an `application/` are checked as before.
+- `dk python api-check [MODULE...]`: check only the named modules of the package (default: all of
+  it); anything else (a function, a path outside the package) is refused, since griffe would pass
+  it unchecked.
+
+### Changed
+
+- dk's own `make api-check` checks only `devkit_core.cli`, where `__all__ = ["main"]`: dk's public
+  contract is its CLI and schemas, so its other modules are internal and free to change.
+
 ## [0.1.1]
 
 ### Fixed

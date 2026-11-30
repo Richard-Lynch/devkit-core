@@ -12,13 +12,13 @@ import pytest
 from hypothesis import given
 from hypothesis import strategies as st
 
-from devkit_core import facts
+from devkit_core import cli, facts
 from devkit_core.cli import main
 from devkit_core.facts import Layout
 from devkit_core.python import api_check, release, smoke
 from devkit_core.python.release import ReleaseError
 from devkit_core.python.smoke import SmokeError
-from tests.conftest import Writer, git
+from tests.conftest import PACKAGE, Writer, git
 
 # --- release ----------------------------------------------------------------------------------
 
@@ -287,3 +287,53 @@ def test_api_check_runs_griffe_against_the_newest_tag(
 def test_api_check_flat_layout_runs_from_the_root(layout: Layout) -> None:
     flat = Layout(layout.facts, "flat")
     assert api_check.command(flat, "v1.0.0")[:4] == ["uv", "run", "--directory", str(flat.stack)]
+
+
+def test_api_check_scope_defaults_to_the_package(layout: Layout) -> None:
+    assert api_check.scope(layout, []) == ["demo_proj"]
+
+
+def test_api_check_checks_only_the_named_modules(
+    repo: Path, put: Writer, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """dk's own `make api-check`: its Python API is the CLI module, not every module."""
+    put(f"python/src/{PACKAGE}/cli.py", "def main() -> int: ...\n")
+    put(f"python/src/{PACKAGE}/api/__init__.py", "")
+    git(repo, "add", "-A")
+    git(repo, "commit", "--quiet", "-m", "x")
+    git(repo, "tag", "v1.0.0")
+    calls: list[list[str]] = []
+    real = subprocess.run
+
+    def run(argv: list[str], **kwargs: object) -> subprocess.CompletedProcess[str]:
+        if argv[0] == "git":
+            return real(argv, cwd=repo, capture_output=True, text=True, check=True)
+        calls.append(argv)
+        return subprocess.CompletedProcess(argv, 1 if argv[6] == f"{PACKAGE}.cli" else 0)
+
+    monkeypatch.setattr(api_check.subprocess, "run", run)
+    argv = ["python", "api-check", f"{PACKAGE}.cli", f"{PACKAGE}.api", "--root", str(repo)]
+    assert main(argv) == 1  # the first failed; the second still ran
+    assert [call[6] for call in calls] == [f"{PACKAGE}.cli", f"{PACKAGE}.api"]
+    assert capsys.readouterr().out == (
+        f"api-check: {PACKAGE}.cli against v1.0.0\napi-check: {PACKAGE}.api against v1.0.0\n"
+    )
+
+
+@pytest.mark.parametrize(
+    "dotted", [f"{PACKAGE}.cli.main", f"{PACKAGE}.nope", "other.cli", f"{PACKAGE}x"]
+)
+def test_api_check_refuses_what_is_not_a_module_of_the_package(
+    repo: Path, put: Writer, capsys: pytest.CaptureFixture[str], dotted: str
+) -> None:
+    put(f"python/src/{PACKAGE}/cli.py", "def main() -> int: ...\n")
+    assert main(["python", "api-check", dotted, "--root", str(repo)]) == 1
+    assert capsys.readouterr().err == (
+        f"dk: api-check: {dotted} is not a module of {PACKAGE} under python/src/ "
+        f"(griffe checks modules, e.g. {PACKAGE}.cli)\n"
+    )
+
+
+def test_dks_own_api_is_its_entry_point() -> None:
+    """The policy `make api-check` relies on: in devkit_core.cli only `main` is public."""
+    assert cli.__all__ == ["main"]

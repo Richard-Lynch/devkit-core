@@ -7,8 +7,9 @@ record is stale, and on imports no sync can fix, each with file:line and the fix
 - module X imports another module only through that module's `ports` (or its package root);
 - `common` imports no module (every module may import `common`; it is never listed);
 - no cycles between modules;
-- within a module, `domain` imports neither `ports` nor `adapters`, and `ports` not `adapters`;
-- `domain` imports no framework.
+- within a module, a layer imports only those below it: `domain` < `ports` < `application` <
+  `adapters` (`application` is optional: a module without one has three layers);
+- `domain` and `application` import no framework.
 
 import-linter's static base contracts cover layers and acyclicity too; these add what wildcards
 cannot express (spike S11).
@@ -24,9 +25,10 @@ from devkit_core.facts import DkError, Layout
 from devkit_core.frontmatter import FrontmatterError
 
 COMMON = "common"
-LAYERS = {"domain": 0, "ports": 1, "adapters": 2}
+LAYERS = {"domain": 0, "ports": 1, "application": 2, "adapters": 3}
 UNLAYERED = 9  # files at a module's root (module.py, __init__.py) may import any of its layers
 FRAMEWORKS = frozenset({"fastapi", "fastmcp", "sqlalchemy", "procrastinate", "starlette"})
+FRAMEWORK_FREE = ("domain", "application")  # plain Python: frameworks live in adapters
 
 
 @dataclass
@@ -79,9 +81,9 @@ def scan(layout: Layout) -> Graph:
             for target, line in imports(path, layout.src):
                 where = f"{layout.rel(path)}:{line}"
                 top = target.split(".")[0]
-                if layer == "domain" and top in FRAMEWORKS:
+                if layer in FRAMEWORK_FREE and top in FRAMEWORKS:
                     graph.errors.append(
-                        f"{where}: {module}.domain imports {top}; domain is framework-free, "
+                        f"{where}: {module}.{layer} imports {top}; {layer} is framework-free, "
                         f"move it to {module}/adapters"
                     )
                 hit = where_in(target, prefix)
