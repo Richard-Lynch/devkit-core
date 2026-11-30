@@ -148,8 +148,47 @@ def test_an_unknown_module(app: Path, capsys: pytest.CaptureFixture[str]) -> Non
             "def f() -> None:\n    import sqlalchemy.orm\n",
             "games.domain imports sqlalchemy; domain is framework-free, move it to games/adapters",
         ),
+        (
+            "games/application/service.py",
+            f"from {PACKAGE}.modules.games.adapters import rest\n",
+            "games.application imports games.adapters; define a port in games/ports",
+        ),
+        (
+            "games/ports/x.py",
+            f"from {PACKAGE}.modules.games.application import service\n",
+            "games.ports imports games.application",
+        ),
+        (
+            "games/domain/x.py",
+            "from ..application import service\n",
+            "games.domain imports games.application",
+        ),
+        (
+            "games/application/service.py",
+            "from fastapi import APIRouter\n",
+            (
+                "games.application imports fastapi; application is framework-free, move it to "
+                "games/adapters"
+            ),
+        ),
+        (
+            "games/adapters/x.py",
+            f"from {PACKAGE}.modules.engine.application import service\n",
+            "games reaches into engine.application; go through engine.ports",
+        ),
     ],
-    ids=["internals", "common", "domain-adapters", "relative-ports-adapters", "framework"],
+    ids=[
+        "internals",
+        "common",
+        "domain-adapters",
+        "relative-ports-adapters",
+        "framework",
+        "application-adapters",
+        "ports-application",
+        "domain-application",
+        "framework-in-application",
+        "other-application",
+    ],
 )
 def test_forbidden_imports_say_file_line_and_fix(
     app: Path,
@@ -164,6 +203,25 @@ def test_forbidden_imports_say_file_line_and_fix(
     assert result == 1
     line = code.count("\n")
     assert f"{MODULES}/{rel}:{line}: {why}" in out
+
+
+def test_the_application_layer_sits_between_ports_and_adapters(
+    app: Path, put: Writer, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """application may import domain and ports; adapters and module.py may import application."""
+    games = f"{PACKAGE}.modules.games"
+    put(
+        f"{MODULES}/games/application/service.py",
+        f"from {games}.domain import model\nfrom {games}.ports import inbound\n"
+        f"from {PACKAGE}.modules.engine.ports.inbound import Run\n",
+    )
+    put(f"{MODULES}/games/adapters/mcp.py", f"from {games}.application import service\n")
+    put(f"{MODULES}/games/module.py", f"from {games}.application.service import Service\n")
+    assert deps.LAYERS == {"domain": 0, "ports": 1, "application": 2, "adapters": 3}
+    assert run(app, capsys, "check") == (
+        0,
+        "deps: 3 module(s), every depends_on matches the imports\n",
+    )
 
 
 def test_sync_cannot_fix_forbidden_imports(

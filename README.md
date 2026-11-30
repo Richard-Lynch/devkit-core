@@ -46,8 +46,9 @@ or at the repo root as before template-core v2). Errors are one line on stderr, 
 | `dk deps check [--module M]`                   | fail on a stale `depends_on` or a forbidden import, with file:line and the fix                                                                                                                          |
 | `dk deps sync [--module M]`                    | write `depends_on` from the imports: its only writer (`make deps-sync`)                                                                                                                                 |
 | `dk module new NAME [--description D] [--db]`  | render `<stack>/scaffold/module` with copier (passing the app's `interfaces`), register it in registry.py, format (`make module`)                                                                                                        |
+| `dk module remove NAME [--keep-code]`          | delete the module's code and tests (`--keep-code`: keep them), drop its import and `build_NAME(),` from registry.py, rewrite REPO.md's index. Idempotent (finishes what copier started); refuses `common` and a module still imported |
 | `dk python smoke`                              | build the prod image, wait for healthy, probe `/mcp`, remove it (apps)                                                                                                                                  |
-| `dk python api-check`                          | griffe: fail on a public-API break since the newest `v*` tag                                                                                                                                            |
+| `dk python api-check [MODULE...]`              | griffe: fail on a public-API break since the newest `v*` tag, in the whole package or only the named modules                                                                                            |
 | `dk python release status\|notes`              | release facts for CI: version + released?, the CHANGELOG section (`python/CHANGELOG.md` if present, else the root's)                                                                                                                                        |
 | `dk release classify [--rules F] [--base REF]` | the diff since the last tag: `pin-bump-only` (exit 0, auto-tag), `shipped-surface` (1, manual release), `template-update-only` / `none` (2, refuse)                                                     |
 
@@ -56,7 +57,8 @@ or at the repo root as before template-core v2). Errors are one line on stderr, 
 `depends_on` in MODULE.md is derived, never edited. `check` fails when it is stale ("run `make
 deps-sync`") and on imports sync cannot fix: reaching into another module other than through its
 `ports`, `common` importing a module (`common` itself is implicit and never listed), a cycle, a
-layer importing upwards (`domain` < `ports` < `adapters`), a framework in `domain`.
+layer importing upwards (`domain` < `ports` < `application` < `adapters`; `application` is
+optional), a framework in `domain` or `application`.
 
 ### Release classification
 
@@ -122,8 +124,16 @@ every directory with its PURPOSE.md `purpose`, every module with its summary and
 - **Names:** MODULE.md `name` and `depends_on` use `^[a-z][a-z0-9_]*$` (importable, never coerced
   by YAML). REPO.md and PURPOSE.md `name` also allow `-`, since project and directory names do
   (`devkit-core`). PURPOSE.md `name` must equal its directory, like MODULE.md's.
-- **Self-hosted:** `make api-check` runs this checkout's own `dk python api-check --layout flat`.
-  The template-rendered `tools/api_check.py` and `tools/release.py` are gone (no PyPI release).
+- **Self-hosted:** `make api-check` runs this checkout's own
+  `dk python api-check --layout flat devkit_core.cli`. The template-rendered `tools/api_check.py`
+  and `tools/release.py` are gone (no PyPI release).
+- **The public contract is the CLI and the schemas, not the Python modules.** Consumers run `dk`
+  and read `dk docs schema`; nothing imports `devkit_core`. So the API griffe checks is
+  `devkit_core.cli` alone, whose `__all__ = ["main"]` makes the console script's entry point its
+  only public object; every other module is internal and changes freely in a minor release. The
+  CLI's own contract (commands, flags, messages, exit codes) and the schemas are held by the
+  tests. (griffe treats every module without a leading `_` as public whatever `__all__` says, so
+  this scopes the check rather than renaming every module.)
 
 ## Develop
 

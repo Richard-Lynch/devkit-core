@@ -1,4 +1,4 @@
-"""`dk module new NAME [--description D] [--db]`: add a module (`make module NAME=notes`).
+"""`dk module new|remove NAME`: add a module (`make module NAME=notes`) or remove one.
 
 The module comes from copier: `<stack>/scaffold/module/` is a copier template, rendered one-shot
 (no answers file: the module is the repo's code from then on), and its questions validate NAME and
@@ -6,13 +6,22 @@ DESCRIPTION. The app's `interfaces` answer is passed on, so the module serves wh
 dk adds only what copier cannot: the module's two lines in registry.py at its
 `module:` markers, then Ruff, so the result passes `make check` as generated. It checks everything
 it can before writing anything.
+
+`remove` undoes it, and is idempotent: it deletes the module's code and tests (unless
+`--keep-code`), drops the module's import and `build_NAME(),` call from registry.py, then rewrites
+REPO.md's index. Whatever is already gone is skipped, so it also finishes a removal copier started
+(the template turning its example off deletes `hello/` but leaves the registry, which is the
+project's).
 """
 
+import ast
 import json
 import re
+import shutil
 import subprocess
 from pathlib import Path
 
+from devkit_core import deps, docs
 from devkit_core.facts import DkError, Layout
 
 # How copier reports a failed question under --defaults: keep the question and its answer to that.
@@ -26,6 +35,7 @@ MARKERS = {
 # whose `description` would become the module's). This one never exists: no template file renders
 # it, so the module starts from its own defaults and writes none.
 ANSWERS_FILE = ".copier-answers.module.yml"
+NAME = re.compile(r"^[a-z][a-z0-9_]*$")  # MODULE.md's name pattern: never a path
 
 
 class ModuleError(DkError):
@@ -45,8 +55,8 @@ class Scaffold:
     def destinations(self, name: str) -> list[Path]:
         return [self.layout.modules / name, self.layout.tests / "modules" / name]
 
-    def registered(self, name: str) -> str:
-        """registry.py with the module added above each marker; raises unless each occurs once.
+    def registry_lines(self) -> tuple[list[str], dict[str, int]]:
+        """registry.py's lines and where each marker is; raises unless each occurs once.
 
         Raises:
             ModuleError: the app does not compose modules from registry.py, or a marker is off.
@@ -59,14 +69,108 @@ class Scaffold:
             )
             raise ModuleError(msg)
         lines = self.registry.read_text().splitlines(keepends=True)
-        for marker, template in MARKERS.items():
+        markers: dict[str, int] = {}
+        for marker in MARKERS:
             at = [i for i, line in enumerate(lines) if line.strip().startswith(marker)]
             if len(at) != 1:
                 msg = f"{rel(self.registry)} must contain {marker!r} exactly once"
                 raise ModuleError(msg)
-            indent = lines[at[0]][: len(lines[at[0]]) - len(lines[at[0]].lstrip())]
-            lines.insert(at[0], f"{indent}{template.format(package=self.package, name=name)}\n")
+            markers[marker] = at[0]
+        return lines, markers
+
+    def registered(self, name: str) -> str:
+        """registry.py with the module added above each marker.
+
+        Raises:
+            ModuleError: as ``registry_lines``.
+        """
+        lines, markers = self.registry_lines()
+        for marker, at in sorted(markers.items(), key=lambda item: -item[1]):  # bottom up
+            indent = lines[at][: len(lines[at]) - len(lines[at].lstrip())]
+            line = MARKERS[marker].format(package=self.package, name=name)
+            lines.insert(at, f"{indent}{line}\n")
         return "".join(lines)
+
+    def unregistered(self, name: str) -> str:
+        """registry.py without the module's imports (however Ruff wrapped them) and calls.
+
+        The calls are the names those imports bound (``build_NAME`` as ``dk module new`` writes
+        it), each on its own line as ``build_NAME(),``.
+
+        Raises:
+            ModuleError: as ``registry_lines``, or registry.py uses the module in a way dk did not
+                write (another line still names it), so it is left for a person to edit.
+        """
+        lines, _ = self.registry_lines()
+        rel = self.layout.rel(self.registry)
+        try:
+            tree = ast.parse("".join(lines), rel)
+        except SyntaxError as error:
+            msg = f"{rel}:{error.lineno}: {error.msg}; fix registry.py first"
+            raise ModuleError(msg) from None
+        target = f"{self.package}.modules.{name}"
+        drop: set[int] = set()
+        bound: set[str] = set()
+        for node in tree.body:
+            names = imported(node)
+            if names and any(path == target or path.startswith(f"{target}.") for path in names):
+                drop.update(range(node.lineno - 1, (node.end_lineno or node.lineno)))
+                bound.update(names.values())
+        for i, line in enumerate(lines):
+            if any(re.fullmatch(rf"\s*{re.escape(b)}\(\),\s*", line) for b in bound):
+                drop.add(i)
+        for i, line in enumerate(lines):
+            used = sorted(b for b in bound if re.search(rf"\b{re.escape(b)}\b", line))
+            if used and i not in drop:
+                msg = (
+                    f"{rel}:{i + 1}: still uses {used[0]} after removing its `{name}` lines; "
+                    "edit registry.py by hand"
+                )
+                raise ModuleError(msg)
+        return "".join(line for i, line in enumerate(lines) if i not in drop)
+
+    def dependents(self, name: str) -> list[str]:
+        """Other modules whose code imports module ``name``.
+
+        Raises:
+            ModuleError: a module's code does not parse.
+        """
+        try:
+            graph = deps.scan(self.layout)
+        except SyntaxError as error:
+            where = self.layout.rel(Path(error.filename or self.layout.modules))
+            msg = f"{where}:{error.lineno}: {error.msg}; fix it before removing a module"
+            raise ModuleError(msg) from None
+        return sorted(m for m, uses in graph.actual.items() if name in uses and m != name)
+
+    def remove(self, name: str, *, keep_code: bool = False) -> list[Path]:
+        """Remove module ``name``; returns what changed (nothing when it is already gone).
+
+        Raises:
+            ModuleError: NAME is not a module name, is `common`, another module imports it, or
+                the registry is not as expected; nothing is changed then.
+        """
+        if not NAME.fullmatch(name):
+            msg = "NAME must be a module name (snake_case), e.g. make module-remove NAME=notes"
+            raise ModuleError(msg)
+        if name == deps.COMMON:
+            msg = "module 'common' is shared by every module and cannot be removed"
+            raise ModuleError(msg)
+        registry = self.unregistered(name)  # before changing anything, like `add`
+        code = [] if keep_code else [p for p in self.destinations(name) if p.exists()]
+        if code and (users := self.dependents(name)):
+            msg = (
+                f"module {name!r} is imported by {', '.join(users)} (see `make deps`); "
+                "remove those imports first"
+            )
+            raise ModuleError(msg)
+        for path in code:
+            shutil.rmtree(path)
+        changed = [*code]
+        if registry != self.registry.read_text():
+            self.registry.write_text(registry)
+            changed.append(self.registry)
+        return changed
 
     def copier(self, name: str, description: str, *, db: bool) -> None:
         """Render the module; copier's validators reject a bad NAME or DESCRIPTION before writing.
@@ -130,6 +234,24 @@ class Scaffold:
         written = [*self.destinations(name), self.registry]
         self.ruff(written)
         return written
+
+
+def imported(node: ast.stmt) -> dict[str, str]:
+    """``{dotted path: name bound}`` for an import statement, empty for anything else."""
+    if isinstance(node, ast.ImportFrom) and node.module and not node.level:
+        return {f"{node.module}.{a.name}": a.asname or a.name for a in node.names}
+    if isinstance(node, ast.Import):
+        return {a.name: a.asname or a.name for a in node.names}  # used as the dotted name
+    return {}
+
+
+def remove(layout: Layout, name: str, *, keep_code: bool) -> int:
+    changed = Scaffold(layout).remove(name, keep_code=keep_code)
+    for path in changed:
+        print(f"  {layout.rel(path)}")
+    done = "removed" if changed else "already removed (nothing to do)"
+    print(f"module {name}: {done}{'; its code is kept' if keep_code else ''}")
+    return docs.write_index(layout)
 
 
 def main(layout: Layout, name: str, description: str, *, db: bool) -> int:

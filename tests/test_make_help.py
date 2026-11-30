@@ -92,3 +92,32 @@ def test_variables_a_makefile_assigns_are_not_listed(tmp_path: Path) -> None:
     makefile = tmp_path / "Makefile"
     makefile.write_text("ARGS ?= -q\ncheck: ## gate\n\techo $(ARGS) $(VERSION)\n")
     assert make_help.variables([makefile]) == ["VERSION"]
+
+
+# template-core's own recipes, verbatim (python/stack.mk and the root Makefile): MODULE is read
+# only inside `$(if ...)`, NAME only through `$(value ...)` and target-specific exports.
+TEMPLATE = """\
+module: ## python: add a module: NAME=notes [DESCRIPTION="Search notes."]
+\t$(if $(value NAME),,$(error NAME is required, e.g. make module NAME=notes))
+\tdk module new "$$MODULE_NAME" $(if $(value DESCRIPTION),--description "$$MODULE_DESCRIPTION")
+\tdk docs index
+module: export MODULE_NAME := $(value NAME)
+module: export MODULE_DESCRIPTION := $(value DESCRIPTION)
+
+deps-sync: ## python: rewrite depends_on from the imports, the only writer of it: [MODULE=notes]
+\tdk deps sync $(if $(MODULE),--module $(MODULE))
+
+add-stack: ## add a stack and its seeds (clean tree only): STACK=python
+\tpython3 tools/stack.py add $(STACK)
+"""
+
+
+def test_the_header_lists_module_and_stack_from_template_cores_recipes(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    makefile = tmp_path / "Makefile"
+    makefile.write_text(TEMPLATE)
+    assert make_help.main([makefile]) == 0
+    assert capsys.readouterr().out.splitlines()[0] == (
+        "make <target> [NAME=... DESCRIPTION=... MODULE=... STACK=...]"
+    )
