@@ -1,14 +1,17 @@
 """`dk repo check|apply`: the repository's GitHub settings as code.
 
     dk repo check   read-only: exit 1 listing every difference from the files
-    dk repo apply   create/update everything the files declare, then check
+    dk repo apply   create/update what the files declare, delete undeclared rulesets, then check
 
 Declared in `.github/rulesets/*.json` (one ruleset per file, matched to GitHub's by name; GitHub
 layers every ruleset that targets a ref, so a stack adds its own file) and
 `.github/repo-settings.json` (merge settings, deployment environments with their branch policy,
-GitHub Pages). Only what the files set is compared; other live settings are left alone. Runs on
-the host (`make repo-check`, `make repo-apply`): it needs `gh` logged in as a repository admin,
-which CI's token is not.
+GitHub Pages). Only what the files set is compared; other live settings are left alone, except
+rulesets: once `.github/rulesets/` exists it declares every ruleset of the repository, so a live
+one no file declares (a removed stack's `ci-<stack>`, whose required check would never run again)
+is a difference, and apply deletes it. Rulesets inherited from the organisation are not the
+repo's. Runs on the host (`make repo-check`, `make repo-apply`): it needs `gh` logged in as a
+repository admin, which CI's token is not.
 """
 
 import json
@@ -164,9 +167,19 @@ class Repo:
         return True
 
     def live_rulesets(self, name: str) -> dict[str, str]:
-        """Ruleset name -> id, as GitHub has them."""
+        """The repository's own rulesets, name -> id, as GitHub has them (no organisation ones)."""
         listed = as_objects(self.gh("GET", f"repos/{name}/rulesets"))
-        return {str(r["name"]): str(r["id"]) for r in listed}
+        return {
+            str(r["name"]): str(r["id"])
+            for r in listed
+            if r.get("source_type", "Repository") == "Repository"
+        }
+
+    def undeclared(self, live: dict[str, str]) -> list[str]:
+        """Live rulesets no file declares; none while the repo has no `.github/rulesets/`."""
+        if not (self.root / ".github" / "rulesets").is_dir():
+            return []
+        return sorted(live.keys() - self.rulesets().keys())
 
     def branch_policies(self, name: str, env: str) -> list[str]:
         path = f"repos/{name}/environments/{env}/deployment-branch-policies"
@@ -176,6 +189,10 @@ class Repo:
     def ruleset_differences(self, name: str) -> list[str]:
         found: list[str] = []
         live = self.live_rulesets(name)
+        found.extend(
+            f"ruleset {title!r}: not declared in .github/rulesets/ (`make repo-apply` deletes it)"
+            for title in self.undeclared(live)
+        )
         for title, want in self.rulesets().items():
             if title not in live:
                 found.append(f"ruleset {title!r}: missing")
@@ -249,6 +266,8 @@ class Repo:
                 self.gh("PUT", f"repos/{name}/rulesets/{live[title]}", want)
             else:
                 self.gh("POST", f"repos/{name}/rulesets", want)
+        for title in self.undeclared(live):
+            self.gh("DELETE", f"repos/{name}/rulesets/{live[title]}")
         want = self.declared()
         self.gh("PATCH", f"repos/{name}", want["settings"])
         self.apply_environments(name, want.get("environments", {}))

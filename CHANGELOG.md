@@ -4,6 +4,22 @@ Releasing is merging a PR that bumps `[project].version` and adds its section he
 merge commit `v<version>` (git tags only; no PyPI).
 Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions: [SemVer](https://semver.org).
 
+## [0.3.1]
+
+### Changed
+
+- `dk repo check|apply`: `.github/rulesets/` now declares every ruleset of the repository. A live
+  ruleset no file declares is a difference (`ruleset 'ci-python': not declared in
+  .github/rulesets/`), and `apply` deletes it: a stack removed with `make remove-stack` no longer
+  leaves its `ci-<stack>` ruleset requiring a check that never runs. Organisation rulesets are left
+  alone, and so is everything in a repo without a `.github/rulesets/` directory.
+
+### Internal
+
+- CI calls workflows-python at `v2`'s commit, pinned by SHA (was the floating `v2`; v3 needs
+  template-core v2's `tools/dev.py env`, and no exact tag holds today's v2), a one-off pin by hand
+  until this repo moves onto template-core v2.
+
 ## [0.3.0]
 
 ### Added

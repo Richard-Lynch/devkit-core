@@ -186,6 +186,66 @@ def test_apply_updates_in_place_and_creates_what_is_missing(declared: Path) -> N
     ]
 
 
+def stale_ci_python(root: Path) -> Api:
+    """GitHub after `make remove-stack STACK=python`: ci-python is live, its file is gone."""
+    (root / ".github/rulesets/ci-python.json").unlink()
+    table = matching_api(root)
+    table["GET", "repos/o/r/rulesets"] = [
+        {"name": "main", "id": 0, "source_type": "Repository"},
+        {"name": "ci-python", "id": 7, "source_type": "Repository"},
+        {"name": "org-wide", "id": 9, "source_type": "Organization"},
+    ]
+    return table
+
+
+def test_an_undeclared_ruleset_is_a_difference(declared: Path) -> None:
+    found = Repo(declared, FakeGitHub(declared, stale_ci_python(declared))).differences("o/r")
+    assert found == [
+        "ruleset 'ci-python': not declared in .github/rulesets/ (`make repo-apply` deletes it)"
+    ]
+
+
+def test_apply_deletes_an_undeclared_ruleset_but_not_the_organisations(declared: Path) -> None:
+    github = FakeGitHub(declared, stale_ci_python(declared))
+    Repo(declared, github).apply("o/r")
+    assert ("DELETE", "repos/o/r/rulesets/7") in github.writes
+    assert [write for write in github.writes if write[0] == "DELETE"] == [
+        ("DELETE", "repos/o/r/rulesets/7")
+    ]
+
+
+def test_only_the_undeclared_ruleset_goes_beside_a_tag_ruleset(declared: Path, put: Writer) -> None:
+    """Every repo also declares its version-tags ruleset (target tag): it stays."""
+    tags = {"name": "version-tags", "target": "tag", "enforcement": "active", "rules": []}
+    put(".github/rulesets/tags.json", json.dumps(tags))
+    table = stale_ci_python(declared)
+    table["GET", "repos/o/r/rulesets"] = [
+        {"name": "main", "id": 0, "source_type": "Repository"},
+        {"name": "version-tags", "id": 1, "source_type": "Repository"},
+        {"name": "ci-python", "id": 7, "source_type": "Repository"},
+    ]
+    table["GET", "repos/o/r/rulesets/1"] = {**tags, "id": 1}
+    github = FakeGitHub(declared, table)
+    assert Repo(declared, github).differences("o/r") == [
+        "ruleset 'ci-python': not declared in .github/rulesets/ (`make repo-apply` deletes it)"
+    ]
+    Repo(declared, github).apply("o/r")
+    assert [write for write in github.writes if write[0] == "DELETE"] == [
+        ("DELETE", "repos/o/r/rulesets/7")
+    ]
+
+
+def test_without_a_rulesets_directory_live_rulesets_are_left_alone(declared: Path) -> None:
+    table = matching_api(declared)
+    for path in (declared / ".github/rulesets").iterdir():
+        path.unlink()
+    (declared / ".github/rulesets").rmdir()
+    github = FakeGitHub(declared, table)
+    assert Repo(declared, github).differences("o/r") == []
+    Repo(declared, github).apply("o/r")
+    assert not any(method == "DELETE" for method, _ in github.writes)
+
+
 def test_apply_waits_for_the_pages_branch(declared: Path) -> None:
     table = matching_api(declared)
     del table["GET", "repos/o/r/branches/gh-pages"]
