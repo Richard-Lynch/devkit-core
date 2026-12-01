@@ -51,6 +51,8 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions: [Sem
 
 ### Changed
 
+- REPO.md's `stacks` accept kebab-case names (`web-next`): a stack is a directory and a make
+  prefix, not an import name. MODULE.md names stay snake_case.
 - **Breaking:** the module template moved from `<stack>/scaffold/module/` to
   `<stack>/scaffold/feature/`; template-core renames it in the same release that pins this one.
   Only python kinds render so far; a kind in another stack is listed and refused.
