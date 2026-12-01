@@ -10,9 +10,13 @@ Runs on the host: it pushes as you and asks `gh` about CI. It refuses (one line,
    `.github/release-rules.json` and is not template-owned (`dk release classify`'s rules). The
    first release, with no tag yet, ships everything.
 
-When the repo has `[project].version` (python/pyproject.toml, else the root's), it must equal
-VERSION without the `v`. Then it creates the annotated tag VERSION on HEAD and pushes it to
-origin; `--dry-run` runs every check and says what it would do, writing nothing.
+A shipped path deleted (or renamed) since the last tag breaks consumers, so it needs a major bump
+(before 1.0, a minor one: `0.x` minors are majors). When the repo has `[project].version`
+(python/pyproject.toml, else the root's), it must equal VERSION without the `v`. A repo whose
+workflows pin themselves by commit (`selfpins.py`) releases in two passes: the first opens the PR
+that repins them to the release, the second, after it is squash-merged, tags. Tagging creates the
+annotated tag VERSION on HEAD and pushes it to origin; `--dry-run` runs every check and says what
+it would do, writing nothing.
 
 Releasing template-core itself (`gh repo view` names `friction.TEMPLATE_CORE`) closes the friction
 loop: after the push, every `friction` issue closed since the previous tag's date gets a comment,
@@ -27,6 +31,7 @@ import tomllib
 from datetime import datetime
 from pathlib import Path
 
+from devkit_core import selfpins
 from devkit_core.classify import RULES, git, load_rules, matches
 from devkit_core.facts import DkError
 from devkit_core.friction import LABEL, TEMPLATE_CORE
@@ -151,6 +156,63 @@ def shipped_changes(root: Path, previous: str) -> list[str]:
     return shipped
 
 
+def check_major(root: Path, version: str, previous: str) -> None:
+    """A shipped path deleted since ``previous`` needs a major bump (a minor one before 1.0).
+
+    Raises:
+        DkError: one was deleted and ``version`` is not such a bump.
+    """
+    rules = load_rules(root / RULES)
+    out = git(
+        root, "diff", "--name-only", "-z", "--no-renames", "--diff-filter=D", f"{previous}..HEAD"
+    )
+    gone = [
+        path
+        for path in filter(None, out.split("\0"))
+        if matches(path, rules["shipped"]) and not matches(path, rules["template_owned"])
+    ]
+    if not gone:
+        return
+    (major, minor, _), (was_major, was_minor, _) = semver(version), semver(previous)
+    breaking = major > was_major or (was_major == 0 and minor > was_minor)
+    if not breaking:
+        more = f" and {len(gone) - SHOWN} more" if len(gone) > SHOWN else ""
+        need = f"v{was_major + 1}.0.0" if was_major else f"v0.{was_minor + 1}.0"
+        msg = (
+            f"{', '.join(gone[:SHOWN])}{more} shipped in {previous} and is gone: consumers break, "
+            f"so release a major ({need} or later), not {version}"
+        )
+        raise DkError(msg)
+
+
+def self_pin_pr(root: Path, repo: str, version: str, head: str, *, dry_run: bool) -> int:
+    """Pass 1: repin every self-pin to HEAD with ``# version`` in a PR, then come back to main."""
+    branch = selfpins.branch_name(version)
+    print(f"self-pins: point them at {head[:12]} (# {version}) in a PR, then run this again")
+    if dry_run:
+        print(f"dry run: would push {branch} and open its PR; nothing written")
+        return 0
+    git(root, "switch", "--quiet", "--create", branch)
+    try:
+        for path in selfpins.find(root, repo):
+            path.write_text(selfpins.repinned(path.read_text(), repo, head, version))
+        message = f"chore: self-pins point at {version}'s feature commit"
+        git(root, "commit", "--quiet", "--all", "--message", message)
+        git(root, "push", "--quiet", "--set-upstream", "origin", branch)
+        body = (
+            f"Points every self-pin at {head} for {version}. Squash-merge it, then run the "
+            "release again: it tags the merge."
+        )
+        url = gh(
+            root, "pr", "create", "--base", "main", "--head", branch,
+            "--title", f"chore: self-pins for {version}", "--body", body,
+        )  # fmt: skip
+    finally:
+        git(root, "switch", "--quiet", "main")
+    print(f"opened {url.strip()}")
+    return 0
+
+
 def check_pyproject(root: Path, version: str) -> None:
     """``[project].version`` equals ``version`` without its ``v``, when the repo has one.
 
@@ -232,7 +294,13 @@ def tag(root: Path, version: str, *, dry_run: bool) -> int:
     previous = newest_tag(root)
     check_newer(version, previous)
     changed = shipped_changes(root, previous) if previous is not None else []
+    if previous is not None:
+        check_major(root, version, previous)
     check_pyproject(root, version)
+    repo = selfpins.slug(root)
+    pins = selfpins.find(root, repo) if repo else {}
+    if repo and pins and not selfpins.pinned_for(root, version, head, pins):
+        return self_pin_pr(root, repo, version, head, dry_run=dry_run)
     since = f"{len(changed)} shipped change(s) since {previous}" if previous else "first release"
     print(f"{version} at {head[:12]}: {since}")
     for path in changed:

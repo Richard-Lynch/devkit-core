@@ -33,7 +33,7 @@ owner merges and tags, then template-core's `DEVKIT_CORE_REF` pin is bumped in a
 
 ## v0.4.0: released (5bb798f): #10 `dk release tag` + #11 module kinds
 
-## Next (v0.5.0)
+## v0.5.0 (release PR: `feat/release-self-pins`): #12 friction + #13 stack seeds + #14 self-pins
 
 - [x] lifecycle-lead (#40): `dk template-why FILE...`, `dk friction DRAFT.md [--dry-run]
   [--no-search]`, and `dk release tag` commenting on friction issues closed since the previous tag
@@ -41,3 +41,11 @@ owner merges and tags, then template-core's `DEVKIT_CORE_REF` pin is bumped in a
 - [x] db-layer: `dk stack remove` also deletes the stack's files outside its directory (seeds in
   python's `common`), found by rendering the template at `_commit` with and without the stack
   (branch `feat/stack-remove-seeds`).
+- [x] lifecycle-lead: `dk release tag` self-pins (two passes) and the major-bump rule for a
+  deleted shipped path (`feat/release-self-pins`).
+
+## Next
+
+- [ ] template-core#69: feature modules get `adapters/cli.py` (Typer sub-app) with the `cli`
+  interface, mounted by discovery (template side; dk needs nothing).
+- [ ] template-core#70: a `cli` module kind for command-only modules.

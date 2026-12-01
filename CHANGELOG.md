@@ -8,6 +8,13 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions: [Sem
 
 ### Added
 
+- `dk release tag` self-pins (for workflows-*): a repo whose `.github/**/*.y*ml` pin
+  `<owner>/<repo>/<path>@<sha> # vX.Y.Z` (origin's owner/repo) releases in two passes. The first
+  pushes `release/VERSION` with every self-pin repinned to HEAD (`# VERSION`) and opens its PR; the
+  second, once it is squash-merged (every pin names HEAD's parent and VERSION), tags. With no
+  self-pins it is one pass, as before; no flag either way.
+- `dk release tag`: a `shipped` path deleted or renamed since the last tag needs a major bump (a
+  minor one before 1.0); else it refuses, naming the paths and the version to use.
 - `dk template-why FILE...` (template-core#40): for each file, its owner, layer, template version
   and, for an owned file, whether it is edited locally. Owner: `example` for the hello module's code
   and tests; `owned`/`seeded` from the header marker in the first five lines (`managed by

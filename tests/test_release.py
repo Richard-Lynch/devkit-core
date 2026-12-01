@@ -9,7 +9,7 @@ from pathlib import Path
 
 import pytest
 
-from devkit_core import release
+from devkit_core import release, selfpins
 from devkit_core.cli import main
 from devkit_core.facts import DkError
 from tests.conftest import git, write
@@ -403,3 +403,128 @@ def test_an_unexpected_issue_list_is_an_error(work: Path, monkeypatch: pytest.Mo
     stub_template_core(monkeypatch, release.TEMPLATE_CORE, {"not": "a list"})
     with pytest.raises(DkError, match=r"^pushed v1\.1\.0, but .*unexpected output"):
         release.announce(work, "v1.1.0", "v1.0.0")
+
+
+# --- self-pins: two passes (selfpins.py) -------------------------------------------------------
+
+OLD = "1" * 40
+CALLER = """\
+jobs:
+  python:
+    uses: o/r/.github/workflows/python.yml@{sha} # {version}
+  other:
+    uses: someone/else/.github/workflows/x.yml@v3
+"""
+
+
+def stub(monkeypatch: pytest.MonkeyPatch) -> list[tuple[str, ...]]:
+    calls: list[tuple[str, ...]] = []
+
+    def gh(_root: Path, *args: str) -> str:
+        calls.append(args)
+        if args[:2] == ("pr", "create"):
+            return "https://github.com/o/r/pull/9\n"
+        return json.dumps(GREEN)
+
+    monkeypatch.setattr(release, "gh", gh)
+    return calls
+
+
+@pytest.fixture
+def pinned(work: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """The release fixture, with origin written as github.com/o/r and a self-pinned caller."""
+    bare = git(work, "remote", "get-url", "origin").strip()
+    git(work, "remote", "set-url", "origin", "https://github.com/o/r.git")
+    git(work, "config", f"url.{bare}.insteadOf", "https://github.com/o/r.git")
+    write(work / ".github/workflows/caller.yml", CALLER.format(sha=OLD, version="v1.0.0"))
+    publish(work, "a self-pinned caller")
+    stub(monkeypatch)
+    return work
+
+
+def tag_v110(work: Path, *argv: str) -> int:
+    return main(["release", "tag", "v1.1.0", "--root", str(work), *argv])
+
+
+def test_slug_reads_origin_as_written(pinned: Path) -> None:
+    assert selfpins.slug(pinned) == "o/r"
+
+
+def test_pass_one_opens_the_self_pin_pr(
+    pinned: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    calls = stub(monkeypatch)
+    head = git(pinned, "rev-parse", "HEAD").strip()
+    assert tag_v110(pinned) == 0
+    out = capsys.readouterr().out
+    assert f"self-pins: point them at {head[:12]} (# v1.1.0) in a PR" in out
+    assert "opened https://github.com/o/r/pull/9" in out
+    assert git(pinned, "branch", "--show-current").strip() == "main"
+    assert remote_tags(pinned) == {"v1.0.0"}  # nothing tagged yet
+    pushed = git(pinned, "show", "origin/release/v1.1.0:.github/workflows/caller.yml")
+    assert pushed == CALLER.format(sha=head, version="v1.1.0")
+    assert any(call[:2] == ("pr", "create") for call in calls)
+
+
+def test_pass_one_dry_run_writes_nothing(pinned: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    assert tag_v110(pinned, "--dry-run") == 0
+    assert "dry run: would push release/v1.1.0 and open its PR" in capsys.readouterr().out
+    assert "release/v1.1.0" not in git(pinned, "branch", "--all")
+
+
+def test_pass_two_tags_the_merged_self_pin_pr(
+    pinned: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    feature = git(pinned, "rev-parse", "HEAD").strip()
+    write(pinned / ".github/workflows/caller.yml", CALLER.format(sha=feature, version="v1.1.0"))
+    publish(pinned, "chore: self-pins for v1.1.0 (#9)")  # the squash-merge
+    assert tag_v110(pinned) == 0
+    assert "pushed v1.1.0" in capsys.readouterr().out
+    assert remote_tags(pinned) == {"v1.0.0", "v1.1.0"}
+
+
+def test_pins_for_another_version_are_pass_one(
+    pinned: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    feature = git(pinned, "rev-parse", "HEAD").strip()
+    write(pinned / ".github/workflows/caller.yml", CALLER.format(sha=feature, version="v1.0.9"))
+    publish(pinned, "pins naming the wrong version")
+    assert tag_v110(pinned, "--dry-run") == 0
+    assert "self-pins: point them at" in capsys.readouterr().out
+
+
+def test_an_origin_off_github_has_no_self_pins(work: Path) -> None:
+    assert selfpins.slug(work) is None
+
+
+# --- a removed shipped file needs a major ------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("previous", "version", "ok"),
+    [
+        ("v1.0.0", "v1.1.0", False),
+        ("v1.0.0", "v2.0.0", True),
+        ("v0.3.0", "v0.3.1", False),
+        ("v0.3.0", "v0.4.0", True),  # before 1.0 a minor is the major
+    ],
+)
+def test_a_removed_shipped_file_needs_a_major(
+    work: Path, capsys: pytest.CaptureFixture[str], previous: str, version: str, ok: bool
+) -> None:
+    if previous != "v1.0.0":
+        git(work, "tag", previous, "HEAD~1")
+        git(work, "push", "--quiet", "origin", previous)
+        git(work, "push", "--quiet", "origin", ":refs/tags/v1.0.0")
+        git(work, "tag", "-d", "v1.0.0")
+    (work / "src/pkg/a.py").unlink()
+    write(work / "src/pkg/b.py", "x = 3\n")
+    write(work / "pyproject.toml", pyproject(version.removeprefix("v")))
+    publish(work, "a.py goes")
+    code = main(["release", "tag", version, "--root", str(work), "--dry-run"])
+    err = capsys.readouterr().err
+    if ok:
+        assert code == 0, err
+    else:
+        assert code == 1
+        assert f"src/pkg/a.py shipped in {previous} and is gone: consumers break" in err
