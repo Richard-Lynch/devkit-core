@@ -57,7 +57,7 @@ def test_every_command_parses_to_a_handler(argv: list[str]) -> None:
 
 
 def test_every_handler_has_a_command() -> None:
-    assert len(HANDLERS) == 17
+    assert len(HANDLERS) == 18
 
 
 def test_root_defaults_to_the_git_checkout(

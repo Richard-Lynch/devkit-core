@@ -4,7 +4,7 @@ Releasing is merging a PR that bumps `[project].version` and adds its section he
 merge commit `v<version>` (git tags only; no PyPI).
 Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions: [SemVer](https://semver.org).
 
-## [Unreleased]
+## [0.4.0]
 
 ### Added
 
@@ -18,22 +18,6 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions: [Sem
   is one line, exit 1. `--dry-run` checks everything and writes nothing.
 - `make release VERSION=vX.Y.Z [ARGS=--dry-run]` and the `release` skill for devkit-core's own
   releases.
-
-## [0.3.1]
-
-### Changed
-
-- `dk repo check|apply`: `.github/rulesets/` now declares every ruleset of the repository. A live
-  ruleset no file declares is a difference (`ruleset 'ci-python': not declared in
-  .github/rulesets/`), and `apply` deletes it: a stack removed with `make remove-stack` no longer
-  leaves its `ci-<stack>` ruleset requiring a check that never runs. Organisation rulesets are left
-  alone, and so is everything in a repo without a `.github/rulesets/` directory.
-
-### Internal
-
-- CI calls workflows-python at `v2`'s commit, pinned by SHA (was the floating `v2`; v3 needs
-  template-core v2's `tools/dev.py env`, and no exact tag holds today's v2), a one-off pin by hand
-  until this repo moves onto template-core v2.
 - Module kinds (template-core#42): `dk module new NAME --kind K` renders the copier template at
   `<stack>/scaffold/<K>/` (default `feature`); `--stack S` picks the stack when more than one has
   the kind; `--worker` joins `--db` as a flag. Every kind gets the same `--data`: `name`,
@@ -56,6 +40,22 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions: [Sem
 - **Breaking:** the module template moved from `<stack>/scaffold/module/` to
   `<stack>/scaffold/feature/`; template-core renames it in the same release that pins this one.
   Only python kinds render so far; a kind in another stack is listed and refused.
+
+## [0.3.1]
+
+### Changed
+
+- `dk repo check|apply`: `.github/rulesets/` now declares every ruleset of the repository. A live
+  ruleset no file declares is a difference (`ruleset 'ci-python': not declared in
+  .github/rulesets/`), and `apply` deletes it: a stack removed with `make remove-stack` no longer
+  leaves its `ci-<stack>` ruleset requiring a check that never runs. Organisation rulesets are left
+  alone, and so is everything in a repo without a `.github/rulesets/` directory.
+
+### Internal
+
+- CI calls workflows-python at `v2`'s commit, pinned by SHA (was the floating `v2`; v3 needs
+  template-core v2's `tools/dev.py env`, and no exact tag holds today's v2), a one-off pin by hand
+  until this repo moves onto template-core v2.
 
 ## [0.3.0]
 
