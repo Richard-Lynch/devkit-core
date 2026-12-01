@@ -1,4 +1,4 @@
-"""`dk module new`: real copier over a scaffold shaped like template-core's, registry markers, ruff.
+"""`dk module new|kinds`: real copier over kinds shaped like template-core's, registry, ruff.
 
 Ruff is stubbed (it runs through the project's `uv run`, which a throwaway repo has none of); copier
 is real: the devcontainer has it on PATH, as generated repos' devcontainers do.
@@ -13,10 +13,11 @@ import pytest
 from devkit_core import facts, module
 from devkit_core.cli import main
 from devkit_core.facts import Layout
-from devkit_core.module import ModuleError, Scaffold
+from devkit_core.module import Kind, ModuleError, Options, Scaffold
 from tests.conftest import PACKAGE, git, write
 
 COPIER_YML = """\
+# summary: a module serving the app's interfaces
 _min_copier_version: "9.19"
 _templates_suffix: .tmpl
 _envops:
@@ -51,6 +52,9 @@ db:
 interfaces:
   type: yaml
   default: [rest, mcp]
+worker:
+  type: bool
+  default: false
 """
 MODULE_DIR = "src/[[ package_name ]]/modules/[[ name ]]"
 SCAFFOLD = {
@@ -61,6 +65,28 @@ SCAFFOLD = {
     f"{MODULE_DIR}/adapters/[% if 'mcp' in interfaces %]mcp.py[% endif %]": "",
     f"{MODULE_DIR}/adapters/[% if 'rest' in interfaces %]rest.py[% endif %]": "",
     "tests/modules/[[ name ]]/test_mcp.py.tmpl": "def test_[[ name ]]() -> None: ...\n",
+    f"{MODULE_DIR}/adapters/[% if worker %]tasks.py[% endif %]": "",
+    f"{MODULE_DIR}/MODULE.md.tmpl": "---\nname: [[ name ]]\nowner: project\n---\n# [[ title ]]\n",
+}
+# A second kind with no inbound interface: no module.py, so nothing to register. It needs an app
+# with the db stack, which its own validator says (dk keeps no table of kinds).
+INTEGRATION = {
+    "copier.yml": """\
+# summary: a client for an external API, behind an outbound port
+_templates_suffix: .tmpl
+name:
+  type: str
+package_name:
+  type: str
+kind:
+  type: str
+  validator: "{% if kind != 'app' %}an integration belongs to an app{% endif %}"
+stacks:
+  type: yaml
+  validator: "{% if 'db' not in stacks %}needs the db stack{% endif %}"
+""",
+    "src/{{ package_name }}/modules/{{ name }}/ports/outbound.py.tmpl": "STACKS = {{ stacks }}\n",
+    "src/{{ package_name }}/modules/{{ name }}/MODULE.md.tmpl": "---\nname: {{ name }}\n---\n",
 }
 REGISTRY = """\
 from demo_proj.modules.hello.module import build_module as build_hello
@@ -86,7 +112,9 @@ def app(repo: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     needs_copier()
     stack = repo / "python"
     for rel, text in SCAFFOLD.items():
-        write(stack / "scaffold" / "module" / rel, text)
+        write(stack / "scaffold" / "feature" / rel, text)
+    for rel, text in INTEGRATION.items():
+        write(stack / "scaffold" / "integration" / rel, text)
     write(stack / "src" / PACKAGE / "registry.py", REGISTRY)
     write(stack / "src" / PACKAGE / "main.py", "from demo_proj.registry import build_modules\n")
     write(stack / "src" / PACKAGE / "modules" / "hello" / "module.py", "")
@@ -130,7 +158,7 @@ def test_without_a_description_the_module_gets_its_own_default(app: Path) -> Non
 
 
 def test_db_renders_the_database_adapter(app: Path) -> None:
-    Scaffold(Layout(facts.load(app))).add("notes", "", db=True)
+    Scaffold(Layout(facts.load(app))).add("notes", "", Options(db=True))
     assert (app / "python" / "src" / PACKAGE / "modules" / "notes" / "adapters" / "db.py").is_file()
 
 
@@ -195,7 +223,9 @@ def test_an_app_from_before_modules_is_told_so(
 
 def test_no_scaffold(app: Path) -> None:
     shutil.rmtree(app / "python" / "scaffold")
-    with pytest.raises(ModuleError, match=r"no module scaffold at python/scaffold/module"):
+    with pytest.raises(
+        ModuleError, match=r"no module kind 'feature'; this repo's kinds: none \(no <stack>/"
+    ):
         Scaffold(Layout(facts.load(app))).add("notes", "")
 
 
@@ -214,7 +244,7 @@ def test_copier_missing(app: Path, monkeypatch: pytest.MonkeyPatch) -> None:
 
     monkeypatch.setattr(module.subprocess, "run", run)
     with pytest.raises(ModuleError, match="copier is not on PATH"):
-        Scaffold(Layout(facts.load(app))).copier("notes", "", db=False)
+        Scaffold(Layout(facts.load(app))).copier(feature(app), "notes", "", {})
 
 
 @pytest.mark.parametrize(("stderr", "message"), [("", "copier failed"), ("boom\nlast", "last")])
@@ -226,7 +256,7 @@ def test_other_copier_failures_are_its_last_line(
 
     monkeypatch.setattr(module.subprocess, "run", run)
     with pytest.raises(ModuleError, match=f"^{message}$"):
-        Scaffold(Layout(facts.load(app))).copier("notes", "", db=False)
+        Scaffold(Layout(facts.load(app))).copier(feature(app), "notes", "", {})
 
 
 def test_ruff_runs_in_the_project_venv(app: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -278,7 +308,7 @@ def test_interfaces_go_to_copier_as_a_yaml_list(app: Path, monkeypatch: pytest.M
         return subprocess.CompletedProcess(argv, 0, "", "")
 
     monkeypatch.setattr(module.subprocess, "run", run)
-    Scaffold(Layout(facts.load(app))).copier("notes", "", db=False)
+    Scaffold(Layout(facts.load(app))).copier(feature(app), "notes", "", {})
     assert 'interfaces=["rest", "cli"]' in calls[0]
 
 
@@ -288,3 +318,116 @@ def test_a_core_only_repo_cannot_add_a_module(
     (repo / ".copier-answers.yml").write_text("project_name: infra\nstacks: [db]\n")
     assert main(["module", "new", "notes", "--root", str(repo)]) == 1
     assert "has no package_name: this command works on the python stack" in capsys.readouterr().err
+
+
+def feature(app: Path) -> Kind:
+    return module.resolve(Layout(facts.load(app)), "feature", None)
+
+
+def with_stacks(app: Path, *stacks: str) -> None:
+    answers = app / ".copier-answers.yml"
+    text = answers.read_text().replace("stacks:\n- python\n", "")
+    answers.write_text(text + "stacks:\n" + "".join(f"- {s}\n" for s in stacks))
+
+
+def test_kinds_lists_every_stacks_kinds(app: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    with_stacks(app, "python", "web")
+    write(app / "web" / "scaffold" / "page" / "copier.yml", "name:\n  type: str\n")
+    assert main(["module", "kinds", "--root", str(app)]) == 0
+    assert capsys.readouterr().out == (
+        "python/feature      a module serving the app's interfaces\n"
+        "python/integration  a client for an external API, behind an outbound port\n"
+        "web/page\n"
+    )
+
+
+def test_kinds_when_there_are_none(repo: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    assert main(["module", "kinds", "--root", str(repo)]) == 0
+    assert capsys.readouterr().out == "no module kinds (no <stack>/scaffold/<kind>/copier.yml)\n"
+
+
+def test_the_module_records_its_kind_and_template_version(app: Path) -> None:
+    Scaffold(Layout(facts.load(app))).add("notes", "")
+    record = app / "python" / "src" / PACKAGE / "modules" / "notes" / "MODULE.md"
+    assert record.read_text() == (
+        "---\nname: notes\nowner: project\nscaffold: python/feature@v2.0.0\n---\n# Notes\n"
+    )
+
+
+def test_without_a_template_version_the_record_names_the_kind(app: Path) -> None:
+    answers = app / ".copier-answers.yml"
+    answers.write_text(answers.read_text().replace("_commit: v2.0.0\n", ""))
+    Scaffold(Layout(facts.load(app))).add("notes", "")
+    record = app / "python" / "src" / PACKAGE / "modules" / "notes" / "MODULE.md"
+    assert "scaffold: python/feature\n" in record.read_text()
+
+
+def test_worker_renders_the_tasks_adapter(app: Path) -> None:
+    Scaffold(Layout(facts.load(app))).add("notes", "", Options(worker=True))
+    tasks = app / "python" / "src" / PACKAGE / "modules" / "notes" / "adapters" / "tasks.py"
+    assert tasks.is_file()
+
+
+def test_a_kind_without_module_py_is_not_registered(
+    app: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    with_stacks(app, "python", "db")
+    code = main(["module", "new", "github", "--kind", "integration", "--root", str(app)])
+    assert code == 0, capsys.readouterr()
+    package = app / "python" / "src" / PACKAGE
+    assert (package / "modules/github/ports/outbound.py").read_text() == (
+        "STACKS = ['python', 'db']\n"  # the repo's answers reach every kind
+    )
+    assert (
+        "scaffold: python/integration@v2.0.0\n"
+        in (package / "modules/github/MODULE.md").read_text()
+    )
+    assert (package / "registry.py").read_text() == REGISTRY
+    assert capsys.readouterr().out.endswith(
+        "module github: added; replace its placeholder, then `make check`\n"
+    )
+
+
+@pytest.mark.parametrize(
+    ("answers", "message"),
+    [
+        ("", "stacks: needs the db stack"),
+        ("kind: library\n", "kind: an integration belongs to an app"),
+    ],
+)
+def test_a_kinds_own_validators_say_what_it_needs(
+    app: Path, capsys: pytest.CaptureFixture[str], answers: str, message: str
+) -> None:
+    path = app / ".copier-answers.yml"
+    path.write_text(path.read_text().replace("kind: app\n", "") + (answers or "kind: app\n"))
+    assert main(["module", "new", "github", "--kind", "integration", "--root", str(app)]) == 1
+    assert capsys.readouterr().err == f"dk: {message}\n"
+    assert status(app) == " M .copier-answers.yml\n"  # only our edit
+
+
+@pytest.mark.parametrize(
+    ("argv", "message"),
+    [
+        (
+            ["--kind", "role"],
+            (
+                "no module kind 'role'; this repo's kinds: python/feature, python/integration, "
+                "web/feature"
+            ),
+        ),
+        (["--stack", "db"], "no module kind 'db/feature'; this repo's kinds:"),
+        ([], "kind 'feature' is in python and web: pass STACK= (one stack at a time, for now)"),
+        (["--stack", "web"], "web/feature: dk renders python module kinds only, so far"),
+    ],
+    ids=["unknown", "not-in-that-stack", "ambiguous", "not-python"],
+)
+def test_the_kind_must_be_one_python_kind(
+    app: Path, capsys: pytest.CaptureFixture[str], argv: list[str], message: str
+) -> None:
+    with_stacks(app, "python", "web")
+    write(app / "web" / "scaffold" / "feature" / "copier.yml", "name:\n  type: str\n")
+    git(app, "add", "-A")
+    git(app, "commit", "--quiet", "-m", "web")
+    assert main(["module", "new", "notes", *argv, "--root", str(app)]) == 1
+    assert message in capsys.readouterr().err
+    assert status(app) == ""

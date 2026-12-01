@@ -38,6 +38,8 @@ def test_no_command_is_a_usage_error(capsys: pytest.CaptureFixture[str]) -> None
         ["deps", "check", "--module", "m"],
         ["deps", "sync"],
         ["module", "new", "notes", "--db", "--description", "d"],
+        ["module", "new", "gh", "--kind", "integration", "--stack", "python", "--worker"],
+        ["module", "kinds"],
         ["module", "remove", "hello", "--keep-code"],
         ["stack", "add", "db"],
         ["stack", "remove", "db"],

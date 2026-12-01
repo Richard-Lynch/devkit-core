@@ -51,7 +51,13 @@ HANDLERS: dict[str, Handler] = {
     "deps show": lambda a: deps.show(layout_of(a), a.module),
     "deps check": lambda a: deps.check(layout_of(a), a.module),
     "deps sync": lambda a: deps.sync(layout_of(a), a.module),
-    "module new": lambda a: module.main(layout_of(a), a.name, a.description, db=a.db),
+    "module new": lambda a: module.main(
+        layout_of(a),
+        a.name,
+        a.description,
+        module.Options(kind=a.kind, stack=a.stack, db=a.db, worker=a.worker),
+    ),
+    "module kinds": lambda a: module.show_kinds(layout_of(a)),
     "module remove": lambda a: module.remove(layout_of(a), a.name, keep_code=a.keep_code),
     "stack add": lambda a: stack.add(root_of(a), a.name),
     "stack remove": lambda a: stack.remove(root_of(a), a.name),
@@ -117,11 +123,17 @@ def parser() -> argparse.ArgumentParser:
         dest="module_action", required=True, metavar="ACTION"
     )
     new = sub(
-        module_group.add_parser, "new", "add a module from <stack>/scaffold/module", "module new"
+        module_group.add_parser, "new", "add a module from <stack>/scaffold/<kind>", "module new"
     )
     new.add_argument("name", metavar="NAME")
     new.add_argument("--description", default="", help="one line for the module (copier's)")
+    new.add_argument(
+        "--kind", default=module.DEFAULT_KIND, help="the module kind (`dk module kinds`)"
+    )
+    new.add_argument("--stack", help="the stack whose kind to use (default: the one that has it)")
     new.add_argument("--db", action="store_true", help="with a database repository")
+    new.add_argument("--worker", action="store_true", help="with background tasks")
+    sub(module_group.add_parser, "kinds", "list the module kinds and what each is", "module kinds")
     remove = sub(
         module_group.add_parser,
         "remove",

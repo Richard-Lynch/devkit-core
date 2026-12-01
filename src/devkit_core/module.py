@@ -1,11 +1,15 @@
-"""`dk module new|remove NAME`: add a module (`make module NAME=notes`) or remove one.
+"""`dk module new|kinds|remove`: add a module (`make module NAME=notes`), list kinds, remove one.
 
-The module comes from copier: `<stack>/scaffold/module/` is a copier template, rendered one-shot
-(no answers file: the module is the repo's code from then on), and its questions validate NAME and
-DESCRIPTION. The app's `interfaces` answer is passed on, so the module serves what the app does.
-dk adds only what copier cannot: the module's two lines in registry.py at its
-`module:` markers, then Ruff, so the result passes `make check` as generated. It checks everything
-it can before writing anything.
+A module comes from copier: each **kind** is a copier template at `<stack>/scaffold/<kind>/`
+(`feature` by default, `integration`...), rendered one-shot (no answers file: the module is the
+repo's code from then on). dk finds the kinds by glob and passes every kind the same facts: the
+module's NAME, DESCRIPTION and flags (`db`, `worker`) and the repo's `package_name`, `interfaces`,
+`stacks` and `kind` answers. Each kind's own validators say what it needs (an app, the db stack...),
+so dk keeps no table of kinds. A kind's copier.yml summarises itself in a `# summary: ...` line.
+dk adds only what copier cannot: the module's two lines in registry.py at its `module:` markers
+when the kind renders a `module.py` (an integration serves no interface: features use it through
+`depends_on`), the MODULE.md `scaffold: <stack>/<kind>@<template version>` provenance, then Ruff,
+so the result passes `make check` as generated. It checks everything it can before writing anything.
 
 `remove` undoes it, and is idempotent: it deletes the module's code and tests (unless
 `--keep-code`), drops the module's import and `build_NAME(),` call from registry.py, then rewrites
@@ -19,9 +23,10 @@ import json
 import re
 import shutil
 import subprocess
+from dataclasses import dataclass
 from pathlib import Path
 
-from devkit_core import deps, docs
+from devkit_core import deps, docs, frontmatter
 from devkit_core.facts import DkError, Layout
 
 # How copier reports a failed question under --defaults: keep the question and its answer to that.
@@ -36,10 +41,83 @@ MARKERS = {
 # it, so the module starts from its own defaults and writes none.
 ANSWERS_FILE = ".copier-answers.module.yml"
 NAME = re.compile(r"^[a-z][a-z0-9_]*$")  # MODULE.md's name pattern: never a path
+DEFAULT_KIND = "feature"
+SUMMARY = re.compile(r"^# summary: (.+)$", re.MULTILINE)
+# The stack whose modules dk can register (registry.py, Ruff); another stack's kinds are listed.
+PYTHON = "python"
 
 
 class ModuleError(DkError):
     """Something about the request or the repo prevents adding the module."""
+
+
+@dataclass(frozen=True)
+class Kind:
+    """A module kind: the copier template at ``<stack>/scaffold/<name>/``."""
+
+    stack: str
+    name: str
+    path: Path
+    summary: str
+
+    def __str__(self) -> str:
+        return f"{self.stack}/{self.name}"
+
+
+@dataclass(frozen=True)
+class Options:
+    """What `make module` asks for besides NAME and DESCRIPTION."""
+
+    kind: str = DEFAULT_KIND
+    stack: str | None = None  # None: the one stack that has the kind
+    db: bool = False
+    worker: bool = False
+
+
+def kinds(layout: Layout) -> list[Kind]:
+    """Every module kind of the repo's stacks (the flat layout's scaffold is python's)."""
+    facts = layout.facts
+    if layout.name == "flat":
+        bases = [(PYTHON, layout.stack)]
+    else:
+        bases = [(stack, facts.root / stack) for stack in facts.stacks]
+    found = []
+    for stack, base in bases:
+        for config in sorted((base / "scaffold").glob("*/copier.yml")):
+            summary = SUMMARY.search(config.read_text())
+            text = summary.group(1).strip() if summary else ""
+            found.append(Kind(stack, config.parent.name, config.parent, text))
+    return found
+
+
+def resolve(layout: Layout, kind: str, stack: str | None) -> Kind:
+    """The one kind ``make module KIND= STACK=`` names.
+
+    Raises:
+        ModuleError: no such kind, more than one (pass STACK=), or not a python kind.
+    """
+    every = kinds(layout)
+    matches = [k for k in every if k.name == kind and stack in {None, k.stack}]
+    if not matches:
+        where = f"{stack}/{kind}" if stack else kind
+        have = ", ".join(map(str, every)) or "none (no <stack>/scaffold/<kind>/copier.yml)"
+        msg = f"no module kind {where!r}; this repo's kinds: {have}"
+        raise ModuleError(msg)
+    if len(matches) > 1:
+        stacks = " and ".join(k.stack for k in matches)
+        msg = f"kind {kind!r} is in {stacks}: pass STACK= (one stack at a time, for now)"
+        raise ModuleError(msg)
+    (found,) = matches
+    if found.stack != PYTHON:
+        msg = f"{found}: dk renders python module kinds only, so far"
+        raise ModuleError(msg)
+    return found
+
+
+def provenance(layout: Layout, kind: Kind) -> str:
+    """MODULE.md's `scaffold:` value: the kind and the template version it came from."""
+    version = layout.facts.answers.get("_commit")
+    return f"{kind}@{version}" if isinstance(version, str) and version else str(kind)
 
 
 class Scaffold:
@@ -48,7 +126,6 @@ class Scaffold:
     def __init__(self, layout: Layout) -> None:
         self.layout = layout
         self.package = layout.facts.require_package()
-        self.scaffold = layout.stack / "scaffold" / "module"
         self.registry = layout.package / "registry.py"
         self.main = layout.package / "main.py"
 
@@ -172,26 +249,31 @@ class Scaffold:
             changed.append(self.registry)
         return changed
 
-    def copier(self, name: str, description: str, *, db: bool) -> None:
-        """Render the module; copier's validators reject a bad NAME or DESCRIPTION before writing.
+    def copier(self, kind: Kind, name: str, description: str, flags: dict[str, bool]) -> None:
+        """Render the module; the kind's validators reject a bad request before writing.
 
         Raises:
             ModuleError: copier failed; the message is its one line saying why.
         """
-        data = {"name": name, "package_name": self.package}
+        facts = self.layout.facts
+        data = {
+            "name": name,
+            "package_name": self.package,
+            "stacks": json.dumps(list(facts.stacks)),
+            "kind": facts.kind,
+        }
         if description:
             data["description"] = description
-        if db:
-            data["db"] = "true"
-        interfaces = self.layout.facts.answers.get("interfaces")
+        data.update({flag: "true" for flag, on in flags.items() if on})
+        interfaces = facts.answers.get("interfaces")
         if isinstance(interfaces, list):  # the app's, so a rest-only app gets no MCP adapter
             data["interfaces"] = json.dumps([str(item) for item in interfaces])
-        flags = [arg for key, value in data.items() for arg in ("--data", f"{key}={value}")]
-        flags += ["--answers-file", ANSWERS_FILE]
-        argv = ["copier", "copy", "--defaults", "--quiet", *flags]
+        args = [arg for key, value in data.items() for arg in ("--data", f"{key}={value}")]
+        args += ["--answers-file", ANSWERS_FILE]
+        argv = ["copier", "copy", "--defaults", "--quiet", *args]
         try:
             result = subprocess.run(
-                [*argv, str(self.scaffold), str(self.layout.stack)],
+                [*argv, str(kind.path), str(self.layout.stack)],
                 capture_output=True,
                 text=True,
                 check=False,
@@ -205,6 +287,15 @@ class Scaffold:
             invalid = INVALID.search(last)
             raise ModuleError(f"{invalid['question']}: {invalid['why']}" if invalid else last)
 
+    def record(self, name: str, kind: Kind) -> None:
+        """Write the kind and template version into the module's MODULE.md (when it has one)."""
+        path = self.layout.modules / name / "MODULE.md"
+        if path.is_file():
+            value = provenance(self.layout, kind)
+            path.write_text(
+                frontmatter.set_field(path.read_text(), "scaffold", value, self.layout.rel(path))
+            )
+
     def ruff(self, paths: list[Path]) -> None:
         """Sort the registry's imports and format what was written, as `make check` wants it."""
         names = [str(path) for path in paths]
@@ -212,26 +303,29 @@ class Scaffold:
         for args in (["check", "--fix", "--select", "I"], ["format"]):
             subprocess.run([*uv, *args, "--quiet", *names], check=True)
 
-    def add(self, name: str, description: str, *, db: bool = False) -> list[Path]:
-        """Add module ``name``; returns what was written.
+    def add(self, name: str, description: str, options: Options | None = None) -> list[Path]:
+        """Add module ``name`` of the kind ``options`` names; returns what was written.
 
         Raises:
-            ModuleError: the module exists, or the scaffold or registry is not as expected.
+            ModuleError: the module exists, the kind is unknown or ambiguous, or the registry is
+                not as expected.
         """
         if not name:
-            msg = 'NAME is required: make module NAME=notes [DESCRIPTION="Search notes."]'
+            msg = 'NAME is required: make module NAME=notes [KIND=feature] [DESCRIPTION="..."]'
             raise ModuleError(msg)
         existing = [path for path in self.destinations(name) if path.exists()]
         if existing:
             msg = f"module {name!r} already exists ({self.layout.rel(existing[0])})"
             raise ModuleError(msg)
-        if not (self.scaffold / "copier.yml").is_file():
-            msg = f"no module scaffold at {self.layout.rel(self.scaffold)} (copier.yml)"
-            raise ModuleError(msg)
+        options = options or Options()
+        found = resolve(self.layout, options.kind, options.stack)
         registry = self.registered(name)  # before writing anything: a bad marker changes nothing
-        self.copier(name, description, db=db)
-        self.registry.write_text(registry)
-        written = [*self.destinations(name), self.registry]
+        self.copier(found, name, description, {"db": options.db, "worker": options.worker})
+        self.record(name, found)
+        written = [path for path in self.destinations(name) if path.exists()]
+        if (self.layout.modules / name / "module.py").is_file():  # it serves an interface
+            self.registry.write_text(registry)
+            written.append(self.registry)
         self.ruff(written)
         return written
 
@@ -254,10 +348,22 @@ def remove(layout: Layout, name: str, *, keep_code: bool) -> int:
     return docs.write_index(layout)
 
 
-def main(layout: Layout, name: str, description: str, *, db: bool) -> int:
+def main(layout: Layout, name: str, description: str, options: Options) -> int:
     scaffold = Scaffold(layout)
-    written = scaffold.add(name, description, db=db)
+    written = scaffold.add(name, description, options)
     for path in written:
         print(f"  {layout.rel(path)}")
-    print(f"module {name}: added and registered; replace its placeholder, then `make check`")
+    done = "added and registered" if scaffold.registry in written else "added"
+    print(f"module {name}: {done}; replace its placeholder, then `make check`")
+    return 0
+
+
+def show_kinds(layout: Layout) -> int:
+    """`dk module kinds`: each kind with its summary (`make module` with no NAME)."""
+    found = kinds(layout)
+    if not found:
+        print("no module kinds (no <stack>/scaffold/<kind>/copier.yml)")
+    width = max((len(str(k)) for k in found), default=0)
+    for k in found:
+        print(f"{k!s:<{width}}  {k.summary}".rstrip())
     return 0

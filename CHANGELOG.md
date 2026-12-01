@@ -34,6 +34,21 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions: [Sem
 - CI calls workflows-python at `v2`'s commit, pinned by SHA (was the floating `v2`; v3 needs
   template-core v2's `tools/dev.py env`, and no exact tag holds today's v2), a one-off pin by hand
   until this repo moves onto template-core v2.
+- Module kinds (template-core#42): `dk module new NAME --kind K` renders the copier template at
+  `<stack>/scaffold/<K>/` (default `feature`); `--stack S` picks the stack when more than one has
+  the kind; `--worker` joins `--db` as a flag. Every kind gets the same `--data`: `name`,
+  `description`, its flags, and the repo's `package_name`, `interfaces`, `stacks` and `kind`, so
+  each kind's own validators say what it needs and dk keeps no table of kinds. A module is
+  registered in registry.py only when its kind renders a `module.py` (an integration serves no
+  interface). `dk module kinds` lists the kinds with each copier.yml's `# summary:` line.
+- MODULE.md `scaffold: <stack>/<kind>@<template version>` (optional in the schema): written by
+  `dk module new`, the provenance a later `dk module diff` needs.
+
+### Changed
+
+- **Breaking:** the module template moved from `<stack>/scaffold/module/` to
+  `<stack>/scaffold/feature/`; template-core renames it in the same release that pins this one.
+  Only python kinds render so far; a kind in another stack is listed and refused.
 
 ## [0.3.0]
 
