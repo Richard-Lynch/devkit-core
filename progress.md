@@ -24,6 +24,6 @@ owner merges and tags, then template-core's `DEVKIT_CORE_REF` pin is bumped in a
   origin/main, CI green on HEAD, VERSION newer than the last tag, shipped paths changed per
   `.github/release-rules.json`), then `make release` + a release skill in each tool repo. Adapt
   template-core's `tools/release.py` (branch feat/lifecycles).
-- [x] ci-lead: devkit-core's ci.yml/drift.yml pinned to workflows-python `@v3.2.0` by hand: a
+- [x] ci-lead: devkit-core's ci.yml/drift.yml pinned to workflows-python `v2`'s commit by SHA (6c9765c) by hand (v3 needs template-core v2's `tools/dev.py env`; no exact tag holds today's v2): a
   documented one-off (team-lead) until devkit-core moves onto template-core v2 after v2.0.0 (OD-10).
 - [ ] team-lead: template-core#42 module kinds, then #43 the python `integration` kind.

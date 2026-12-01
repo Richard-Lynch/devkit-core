@@ -16,7 +16,8 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions: [Sem
 
 ### Internal
 
-- CI calls workflows-python at the exact `v3.2.0` (was the floating `v2`), a one-off pin by hand
+- CI calls workflows-python at `v2`'s commit, pinned by SHA (was the floating `v2`; v3 needs
+  template-core v2's `tools/dev.py env`, and no exact tag holds today's v2), a one-off pin by hand
   until this repo moves onto template-core v2.
 
 ## [0.3.0]
