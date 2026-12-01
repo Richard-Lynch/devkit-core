@@ -15,12 +15,14 @@ from devkit_core import (
     deps,
     docs,
     facts,
+    friction,
     make_help,
     module,
     release,
     repo,
     schema,
     stack,
+    template_why,
 )
 from devkit_core.facts import DkError, Layout
 from devkit_core.python import api_check, smoke
@@ -66,6 +68,10 @@ HANDLERS: dict[str, Handler] = {
     "python release": lambda a: python_release.main(layout_of(a), a.action),
     "release classify": lambda a: classify.main(root_of(a), a.rules, a.base),
     "release tag": lambda a: release.tag(root_of(a), a.version, dry_run=a.dry_run),
+    "template-why": lambda a: template_why.main(root_of(a), a.files),
+    "friction": lambda a: friction.main(
+        root_of(a), a.draft, dry_run=a.dry_run, no_search=a.no_search
+    ),
 }
 
 
@@ -197,6 +203,28 @@ def parser() -> argparse.ArgumentParser:
         "--dry-run",
         action="store_true",
         help="run every check, say what it would do; write nothing",
+    )
+
+    sub(
+        commands.add_parser,
+        "template-why",
+        "who owns each file (owned/seeded/example/project), its layer, and its local edits",
+        "template-why",
+    ).add_argument("files", nargs="+", metavar="FILE")
+    report = sub(
+        commands.add_parser,
+        "friction",
+        f"file a friction draft in {friction.TEMPLATE_CORE}, with the facts (host)",
+        "friction",
+    )
+    report.add_argument("draft", type=Path, metavar="DRAFT.md")
+    report.add_argument(
+        "--dry-run", action="store_true", help="print the action and the body; write nothing"
+    )
+    report.add_argument(
+        "--no-search",
+        action="store_true",
+        help="skip the duplicate search (offline dry runs; a real run then always creates)",
     )
     return top
 

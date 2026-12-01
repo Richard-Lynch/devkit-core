@@ -103,7 +103,10 @@ def test_tags_head_annotated_and_pushes(
     assert git(work, "rev-parse", "v1.1.0^{commit}").strip() == head
     assert git(work, "cat-file", "-t", "v1.1.0").strip() == "tag"
     assert git(work, "tag", "--list", "--format=%(contents:subject)", "v1.1.0") == "v1.1.0\n"
-    assert calls == [("run", "list", "--commit", head, "--json", "status,conclusion,workflowName")]
+    assert calls == [
+        ("run", "list", "--commit", head, "--json", "status,conclusion,workflowName"),
+        ("repo", "view", "--json", "nameWithOwner", "--jq", ".nameWithOwner"),
+    ]
 
 
 def test_the_first_release_needs_no_shipped_change(
@@ -312,3 +315,91 @@ def test_refuses_a_pyproject_that_is_not_toml(
     write(work / "pyproject.toml", "[project\n")
     publish(work, "broken")
     assert refused(work, capsys).startswith("dk: pyproject.toml: ")
+
+
+def stub_template_core(
+    monkeypatch: pytest.MonkeyPatch, name: str, closed: object, *, fail: bool = False
+) -> list[tuple[str, ...]]:
+    """gh as template-core (``name``) with the ``closed`` friction issues; returns the calls."""
+    calls: list[tuple[str, ...]] = []
+
+    def gh(_root: Path, *args: str) -> str:
+        calls.append(args)
+        if args[:2] == ("run", "list"):
+            return json.dumps(GREEN)
+        if args[:2] == ("repo", "view"):
+            return f"{name}\n"
+        if args[:2] == ("issue", "list"):
+            return json.dumps(closed)
+        if fail:
+            msg = "gh issue comment: HTTP 403"
+            raise DkError(msg)
+        return ""
+
+    monkeypatch.setattr(release, "gh", gh)
+    return calls
+
+
+CLOSED = [
+    {"number": 3, "closedAt": "2000-01-01T00:00:00Z"},  # before v1.0.0: an older release fixed it
+    {"number": 5, "closedAt": "2999-01-01T00:00:00Z"},
+]
+
+
+def test_releasing_template_core_comments_on_the_friction_it_fixed(
+    work: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    calls = stub_template_core(monkeypatch, release.TEMPLATE_CORE, CLOSED)
+    assert dk_tag(work, "v1.1.0") == 0
+    assert capsys.readouterr().out.endswith("pushed v1.1.0\nfriction issues fixed in v1.1.0: #5\n")
+    listed = next(call for call in calls if call[:2] == ("issue", "list"))
+    assert listed[2:6] == ("-R", "Richard-Lynch/template-core", "--label", "friction")
+    assert any(arg.startswith("closed:>=") for arg in listed)
+    comments = [call for call in calls if call[:2] == ("issue", "comment")]
+    assert comments == [
+        (
+            "issue", "comment", "5", "-R", "Richard-Lynch/template-core",
+            "--body", "fixed in v1.1.0: take it with `make update`",
+        )
+    ]  # fmt: skip
+
+
+def test_releasing_another_repo_comments_on_nothing(
+    work: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    calls = stub_template_core(monkeypatch, "Richard-Lynch/devkit-core", CLOSED)
+    assert dk_tag(work, "v1.1.0") == 0
+    assert capsys.readouterr().out.endswith("pushed v1.1.0\n")
+    assert not [call for call in calls if call[0] == "issue"]
+
+
+def test_a_dry_run_comments_on_nothing(work: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    calls = stub_template_core(monkeypatch, release.TEMPLATE_CORE, CLOSED)
+    assert dk_tag(work, "v1.1.0", "--dry-run") == 0
+    assert [call[:2] for call in calls] == [("run", "list")]
+
+
+def test_a_failed_comment_says_the_tag_is_pushed(
+    work: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    stub_template_core(monkeypatch, release.TEMPLATE_CORE, CLOSED, fail=True)
+    assert dk_tag(work, "v1.1.0") == 1
+    assert capsys.readouterr().err == (
+        "dk: pushed v1.1.0, but commenting on friction issues failed: gh issue comment: HTTP 403\n"
+    )
+    assert "v1.1.0" in remote_tags(work)
+
+
+def test_without_a_previous_tag_every_closed_friction_issue_is_fixed(
+    work: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    calls = stub_template_core(monkeypatch, release.TEMPLATE_CORE, CLOSED)
+    release.announce(work, "v1.0.0", None)
+    assert capsys.readouterr().out == "friction issues fixed in v1.0.0: #3, #5\n"
+    assert not [arg for call in calls for arg in call if arg.startswith("closed:")]
+
+
+def test_an_unexpected_issue_list_is_an_error(work: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    stub_template_core(monkeypatch, release.TEMPLATE_CORE, {"not": "a list"})
+    with pytest.raises(DkError, match=r"^pushed v1\.1\.0, but .*unexpected output"):
+        release.announce(work, "v1.1.0", "v1.0.0")
