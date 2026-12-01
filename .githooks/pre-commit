@@ -9,8 +9,15 @@ import os
 import sys
 from pathlib import Path
 
-hooks = Path(__file__).resolve().parent
+# git runs a hook at the top of the committing (or pushing) checkout's work tree: bridge into
+# *that* checkout's devcontainer, not this file's. A shared, absolute core.hooksPath (Claude Code
+# rewrites a relative one to the main checkout's path when it creates a worktree) would otherwise
+# run every worktree's hooks in the main checkout, against its index, checking nothing.
+checkout = Path.cwd()
+dev = checkout / "tools" / "dev.py"
+if not dev.is_file():
+    sys.exit(f"{Path(__file__).name}: {checkout} has no tools/dev.py to run the hooks with")
+hooks = checkout / ".githooks"
 prek = ["prek", "hook-impl", f"--hook-dir={hooks}", "--script-version=4", "--hook-type=pre-commit"]
 prek += ["--config=.pre-commit-config.yaml", "--", *sys.argv[1:]]
-dev = hooks.parent / "tools" / "dev.py"
 os.execv(sys.executable, [sys.executable, str(dev), "run", *prek])

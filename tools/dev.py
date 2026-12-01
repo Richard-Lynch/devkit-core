@@ -31,6 +31,21 @@ DEV_PORTS = {"8000": "app (REST /api, /docs, MCP /mcp)", "8001": "docs"}
 # Images built for a checkout outside the devcontainer CLI (the smoke test's) carry this label,
 # valued with the checkout's path, so `clean` finds them.
 CHECKOUT_LABEL = "template-python-app.checkout"
+# Git's per-invocation environment, set for hooks: `commit -a` / `commit <paths>` stage into
+# index.lock or a temporary index (GIT_INDEX_FILE), and a worktree's GIT_DIR is in the main
+# checkout. Forwarded so a hook run in the devcontainer sees the same repository state; the paths
+# resolve there (the checkout and, for a worktree, the common .git are mounted at their host paths:
+# see git_mounts()). An explicit list: the rest of the host's environment stays on the host.
+GIT_ENV = (
+    "GIT_INDEX_FILE",
+    "GIT_DIR",
+    "GIT_WORK_TREE",
+    "GIT_COMMON_DIR",
+    "GIT_OBJECT_DIRECTORY",
+    "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+    "GIT_QUARANTINE_PATH",
+    "GIT_PREFIX",
+)
 
 
 class DevError(Exception):
@@ -93,7 +108,8 @@ def run(command: list[str]) -> int:
     if in_devcontainer():
         return subprocess.run(command, check=False).returncode
     up()
-    argv = [*cli(), "exec", "--workspace-folder", str(ROOT), *command]
+    env = [f"--remote-env={name}={os.environ[name]}" for name in GIT_ENV if name in os.environ]
+    argv = [*cli(), "exec", "--workspace-folder", str(ROOT), *env, *command]
     return subprocess.run(argv, check=False).returncode
 
 

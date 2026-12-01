@@ -34,8 +34,7 @@ repos:
         name: ast-grep scan (incl. suppression-needs-reason)
         entry: uv run ast-grep scan --error
         language: system
-        types: [python]
-        pass_filenames: false
+        types: [python] # prek passes the files, so the config's excludes apply
       - id: typos
         name: typos
         entry: uv run typos
