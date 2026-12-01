@@ -4,7 +4,18 @@ Releasing is merging a PR that bumps `[project].version` and adds its section he
 merge commit `v<version>` (git tags only; no PyPI).
 Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions: [SemVer](https://semver.org).
 
-## [Unreleased]
+## [0.3.0]
+
+### Added
+
+- `dk stack add|remove NAME` (template-core#25, for `make add-stack`/`remove-stack`; replaces
+  template-core's `tools/stack.py`): `copier update` with the `stacks` answer changed, at the
+  repo's current template version (`--vcs-ref=:current:`), so the diff is the stack alone. `add`
+  passes `-d reseed=[NAME]` so the stack's seeds arrive; `remove` also deletes what copier never
+  rendered in the stack's directory (its lock). Both refuse a dirty tree (untracked files
+  included), a NAME that is not a plain directory name, and `core`; which stacks exist is the
+  template's (copier refuses the rest). Then dk sets REPO.md's `stacks` and rewrites its index,
+  which copier cannot (REPO.md is the project's), so `make check` passes as left.
 
 ### Fixed
 
