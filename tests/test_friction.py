@@ -84,7 +84,7 @@ def test_dry_run_prints_the_body_with_the_facts_and_writes_nothing(
     assert "Makefile\n  owner: owned (its header says managed by template-core)\n" in out
     assert "notes.txt\n  owner: project" in out
     assert [call[:2] for call in calls] == [("issue", "list")]
-    assert calls[0][-3:] == ("--json", "number,title,url")
+    assert calls[0][-2:] == ("--json", "number,title,url")
     assert "make update conflicts on the Makefile in:title" in calls[0]
 
 
@@ -174,6 +174,15 @@ def test_gh_missing_or_failing_is_one_line(repo: Path, monkeypatch: pytest.Monke
     monkeypatch.setattr(friction.subprocess, "run", missing)
     with pytest.raises(DkError, match=r"^gh is not installed; dk friction runs on the host"):
         friction.gh(repo, "issue", "list")
+    monkeypatch.setattr(friction.subprocess, "run", failing)
+    with pytest.raises(DkError, match=r"^gh issue list -R: HTTP 404$"):
+        friction.gh(repo, "issue", "list", "-R", "x")
+
+    def working(argv: list[str], **_: object) -> subprocess.CompletedProcess[str]:
+        return subprocess.CompletedProcess(argv, 0, "[]\n", "")
+
+    monkeypatch.setattr(friction.subprocess, "run", working)
+    assert friction.gh(repo, "issue", "list") == "[]\n"
     monkeypatch.setattr(friction.subprocess, "run", failing)
     with pytest.raises(DkError, match=r"^gh issue list -R: HTTP 404$"):
         friction.gh(repo, "issue", "list", "-R", "x")

@@ -109,14 +109,14 @@ def render(known: Facts, dest: Path) -> Render:
 def owner_of(known: Facts, rel: str, rendered: Render) -> tuple[Owner, str]:
     """The owner of ``rel`` and why: the example paths, then the header, then the render."""
     if is_example(rel):
-        return "example", "the hello example (`make example-off` removes it)"
+        return "example", "the hello example; `make example-off` removes it"
     local = known.root / rel
     text = read(local) if local.is_file() else rendered.text(rel)
     found = marker(text) if text is not None else None
     if found == "owned":
         return "owned", "its header says managed by template-core"
     if found == "seeded":
-        return "seeded", "its header says Seeded by template-core (yours: updates never touch it)"
+        return "seeded", "its header says Seeded by template-core: yours, updates never touch it"
     if rendered.root is None:
         return "project", "no header marker; the render was skipped"
     if rendered.text(rel) is None:

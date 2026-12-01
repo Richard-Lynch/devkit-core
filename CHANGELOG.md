@@ -4,6 +4,29 @@ Releasing is merging a PR that bumps `[project].version` and adds its section he
 merge commit `v<version>` (git tags only; no PyPI).
 Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions: [SemVer](https://semver.org).
 
+## [Unreleased]
+
+### Added
+
+- `dk template-why FILE...` (template-core#40): for each file, its owner, layer, template version
+  and, for an owned file, whether it is edited locally. Owner: `example` for the hello module's code
+  and tests; `owned`/`seeded` from the header marker in the first five lines (`managed by
+  template-core` / `Seeded by template-core`, any case, the earlier wins); `owned` for a headerless
+  file that `copier copy` of the template at the answers' `_commit`, with the repo's answers,
+  renders into a temp dir; else `project`. Offline: without copier (or with a failed render) it
+  answers from the markers and says the render was skipped.
+- `dk friction DRAFT.md [--dry-run] [--no-search]` (host): files a friction draft in
+  `Richard-Lynch/template-core` under the label `friction`, with the facts (git remote, `_commit`,
+  stacks, kind, dk version) and each listed path's template-why block. It comments on the first
+  open friction issue the title's words find (`gh issue list --search`), else creates one, and
+  prints the URL. `--dry-run` prints the action and body and writes nothing; `--no-search` skips
+  the duplicate search.
+- `dk release tag`: releasing template-core (`gh repo view` names it) comments "fixed in VERSION:
+  take it with `make update`" on every `friction` issue closed since the previous tag.
+- `dk repo check|apply`: `.github/repo-settings.json` `labels` (`name`, `color`, `description`):
+  a missing or different label is a difference; apply creates or updates it and never deletes an
+  undeclared label.
+
 ## [0.4.0]
 
 ### Added

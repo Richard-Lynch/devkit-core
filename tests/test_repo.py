@@ -319,7 +319,7 @@ def test_unexpected_shapes_are_errors(value: object) -> None:
 FRICTION = {"name": "friction", "color": "d93f0b", "description": "the template got in the way"}
 
 
-def labelled(root: Path, put: Writer, live: list[object]) -> tuple[Repo, FakeGitHub]:
+def labelled(root: Path, put: Writer, live: object) -> tuple[Repo, FakeGitHub]:
     put(".github/repo-settings.json", json.dumps({**SETTINGS, "labels": [FRICTION]}))
     table = matching_api(root)
     table["GET", "repos/o/r/labels?per_page=100"] = live
