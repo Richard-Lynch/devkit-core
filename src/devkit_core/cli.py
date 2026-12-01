@@ -17,12 +17,14 @@ from devkit_core import (
     facts,
     make_help,
     module,
+    release,
     repo,
     schema,
     stack,
 )
 from devkit_core.facts import DkError, Layout
-from devkit_core.python import api_check, release, smoke
+from devkit_core.python import api_check, smoke
+from devkit_core.python import release as python_release
 
 # The Python API griffe checks (`make api-check`): dk's contract is its CLI and schemas, so the
 # only public object is the console script's entry point; the rest of the package is internal.
@@ -55,8 +57,9 @@ HANDLERS: dict[str, Handler] = {
     "stack remove": lambda a: stack.remove(root_of(a), a.name),
     "python smoke": lambda a: smoke.main(layout_of(a)),
     "python api-check": lambda a: api_check.main(layout_of(a), a.objects),
-    "python release": lambda a: release.main(layout_of(a), a.action),
+    "python release": lambda a: python_release.main(layout_of(a), a.action),
     "release classify": lambda a: classify.main(root_of(a), a.rules, a.base),
+    "release tag": lambda a: release.tag(root_of(a), a.version, dry_run=a.dry_run),
 }
 
 
@@ -171,6 +174,18 @@ def parser() -> argparse.ArgumentParser:
     )
     classify_parser.add_argument("--rules", type=Path, help=f"default: {classify.RULES}")
     classify_parser.add_argument("--base", help="compare with this ref (default: the last v* tag)")
+    tag_parser = sub(
+        release_group.add_parser,
+        "tag",
+        "tag a green, clean main VERSION and push the tag (host)",
+        "release tag",
+    )
+    tag_parser.add_argument("version", metavar="VERSION", help="vX.Y.Z, newer than the last tag")
+    tag_parser.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="run every check, say what it would do; write nothing",
+    )
     return top
 
 

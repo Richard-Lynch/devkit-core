@@ -5,7 +5,7 @@ Versioned behaviour for template-core repos: the `dk` CLI.
 Repos generated from [template-core](https://github.com/Richard-Lynch/template-core) copy only their
 host bootstrap (`tools/dev.py`, the make bridge). Everything else they _do_ (list targets, check
 GitHub settings, validate their self-describing docs, keep module dependencies honest, scaffold
-modules, add and remove stacks, smoke-test images, classify releases) is `dk`, pinned by commit SHA, so every repo runs
+modules, add and remove stacks, smoke-test images, classify and tag releases) is `dk`, pinned by commit SHA, so every repo runs
 the same tested behaviour and takes fixes through one Renovate bump.
 
 - **Stdlib only, zero runtime dependencies.** A git install is not hash-locked, so dk installs
@@ -52,6 +52,7 @@ or at the repo root as before template-core v2). Errors are one line on stderr, 
 | `dk python api-check [MODULE...]`              | griffe: fail on a public-API break since the newest `v*` tag, in the whole package or only the named modules                                                                                            |
 | `dk python release status\|notes`              | release facts for CI: version + released?, the CHANGELOG section (`python/CHANGELOG.md` if present, else the root's)                                                                                                                                        |
 | `dk release classify [--rules F] [--base REF]` | the diff since the last tag: `pin-bump-only` (exit 0, auto-tag), `shipped-surface` (1, manual release), `template-update-only` / `none` (2, refuse)                                                     |
+| `dk release tag VERSION [--dry-run]`          | on the host (`make release`): refuse unless on a clean `main` at `origin/main`, every CI run on HEAD succeeded (`gh run list`), VERSION is `vX.Y.Z` above the newest `v*` tag, a `shipped` path changed since it, and `[project].version` (if any) matches; then push the annotated tag |
 
 ### Module rules (`dk deps`)
 
@@ -155,5 +156,6 @@ code in `.github/`: `make repo-check`, `make repo-apply`.
 
 ## Release
 
-Bump `[project].version`, add its `CHANGELOG.md` section, merge, then tag the merge commit `vX.Y.Z`
-(the `version-tags` ruleset makes tags immutable). Consumers pin the tag's commit SHA.
+Bump `[project].version`, add its `CHANGELOG.md` section, merge, then tag the merge commit with
+`make release VERSION=vX.Y.Z` (dry run first: `ARGS=--dry-run`; the `release` skill drives it). The
+`version-tags` ruleset makes tags immutable. Consumers pin the tag's commit SHA.
