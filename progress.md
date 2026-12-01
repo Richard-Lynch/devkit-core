@@ -8,7 +8,9 @@ owner merges and tags, then template-core's `DEVKIT_CORE_REF` pin is bumped in a
 
 - [x] #5 `dk python smoke`: bounded retry/backoff for the MCP probe (branch `fix/smoke-mcp-retry`).
 - [x] template-core#25 `dk stack add|remove` (branch `feat/dk-stack`); then a template-core PR
-  deletes `tools/stack.py`, points `add-stack`/`remove-stack` at `dk stack`, bumps the pin.
+  deletes `tools/stack.py`, points `add-stack`/`remove-stack` at `dk stack`, bumps the pin:
+  template-core branch `feat/dk-stack` (worktree `~/code/template-core-dk-stack`), D88; waits
+  for the v0.3.0 tag to pin its SHA.
 - [ ] Requests from the other workstreams (below).
 
 ## Requests from other workstreams
