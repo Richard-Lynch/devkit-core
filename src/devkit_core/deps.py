@@ -9,7 +9,8 @@ record is stale, and on imports no sync can fix, each with file:line and the fix
 - no cycles between modules;
 - within a module, a layer imports only those below it: `domain` < `ports` < `application` <
   `adapters` (`application` is optional: a module without one has three layers);
-- `domain` and `application` import no framework.
+- `domain` and `application` import no framework;
+- every outbound adapter runs its port's contract suite (`contracts.py`).
 
 import-linter's static base contracts cover layers and acyclicity too; these add what wildcards
 cannot express (spike S11).
@@ -20,7 +21,7 @@ import sys
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from devkit_core import frontmatter
+from devkit_core import contracts, frontmatter
 from devkit_core.facts import DkError, Layout
 from devkit_core.frontmatter import FrontmatterError
 
@@ -215,6 +216,7 @@ def check(layout: Layout, only: str | None) -> int:
         for module, rec in records.items()
         if only in {None, module} and (line := stale(layout, module, rec, graph.actual[module]))
     ]
+    problems += contracts.check(layout, [m for m in records if only in {None, m}])
     report([*problems, *graph.errors])
     if problems or graph.errors:
         return 1

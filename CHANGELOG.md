@@ -43,6 +43,11 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions: [Sem
   interface). `dk module kinds` lists the kinds with each copier.yml's `# summary:` line.
 - MODULE.md `scaffold: <stack>/<kind>@<template version>` (optional in the schema): written by
   `dk module new`, the provenance a later `dk module diff` needs.
+- `dk deps check` (so `make lint` and the `module-deps` hook): every outbound adapter runs its
+  port's contract suite (template-core#43). A class in a module's `adapters/*.py` or
+  `tests/modules/M/fakes.py` that subclasses a `Protocol` of `ports/outbound.py` needs a test
+  class subclassing a `ContractSuite` (`tests.outbound`) of `tests/modules/M/contract.py` with
+  `implementation = <it>`; else file:line and the fix. Structural implementations are not checked.
 
 ### Changed
 

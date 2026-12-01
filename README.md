@@ -61,7 +61,8 @@ or at the repo root as before template-core v2). Errors are one line on stderr, 
 deps-sync`") and on imports sync cannot fix: reaching into another module other than through its
 `ports`, `common` importing a module (`common` itself is implicit and never listed), a cycle, a
 layer importing upwards (`domain` < `ports` < `application` < `adapters`; `application` is
-optional), a framework in `domain` or `application`.
+optional), a framework in `domain` or `application`, an outbound adapter (or fake) that subclasses its port
+but that no test runs through the port's contract suite.
 
 ### Release classification
 
