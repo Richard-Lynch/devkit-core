@@ -5,7 +5,7 @@ Versioned behaviour for template-core repos: the `dk` CLI.
 Repos generated from [template-core](https://github.com/Richard-Lynch/template-core) copy only their
 host bootstrap (`tools/dev.py`, the make bridge). Everything else they _do_ (list targets, check
 GitHub settings, validate their self-describing docs, keep module dependencies honest, scaffold
-modules, smoke-test images, classify releases) is `dk`, pinned by commit SHA, so every repo runs
+modules, add and remove stacks, smoke-test images, classify releases) is `dk`, pinned by commit SHA, so every repo runs
 the same tested behaviour and takes fixes through one Renovate bump.
 
 - **Stdlib only, zero runtime dependencies.** A git install is not hash-locked, so dk installs
@@ -47,6 +47,7 @@ or at the repo root as before template-core v2). Errors are one line on stderr, 
 | `dk deps sync [--module M]`                    | write `depends_on` from the imports: its only writer (`make deps-sync`)                                                                                                                                 |
 | `dk module new NAME [--description D] [--db]`  | render `<stack>/scaffold/module` with copier (passing the app's `interfaces`), register it in registry.py, format (`make module`)                                                                                                        |
 | `dk module remove NAME [--keep-code]`          | delete the module's code and tests (`--keep-code`: keep them), drop its import and `build_NAME(),` from registry.py, rewrite REPO.md's index. Idempotent (finishes what copier started); refuses `common` and a module still imported |
+| `dk stack add\|remove NAME`                   | switch a stack on (with its seeds: `-d reseed=[NAME]`) or off (deleting its directory) by `copier update` at the repo's current template version; refuses a dirty tree; then sets REPO.md's `stacks` and rewrites its index (`make add-stack`/`remove-stack`) |
 | `dk python smoke`                              | build the prod image, wait for healthy, probe `/mcp`, remove it (apps)                                                                                                                                  |
 | `dk python api-check [MODULE...]`              | griffe: fail on a public-API break since the newest `v*` tag, in the whole package or only the named modules                                                                                            |
 | `dk python release status\|notes`              | release facts for CI: version + released?, the CHANGELOG section (`python/CHANGELOG.md` if present, else the root's)                                                                                                                                        |

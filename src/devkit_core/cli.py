@@ -9,7 +9,18 @@ import sys
 from collections.abc import Callable, Sequence
 from pathlib import Path
 
-from devkit_core import __version__, classify, deps, docs, facts, make_help, module, repo, schema
+from devkit_core import (
+    __version__,
+    classify,
+    deps,
+    docs,
+    facts,
+    make_help,
+    module,
+    repo,
+    schema,
+    stack,
+)
 from devkit_core.facts import DkError, Layout
 from devkit_core.python import api_check, release, smoke
 
@@ -40,6 +51,8 @@ HANDLERS: dict[str, Handler] = {
     "deps sync": lambda a: deps.sync(layout_of(a), a.module),
     "module new": lambda a: module.main(layout_of(a), a.name, a.description, db=a.db),
     "module remove": lambda a: module.remove(layout_of(a), a.name, keep_code=a.keep_code),
+    "stack add": lambda a: stack.add(root_of(a), a.name),
+    "stack remove": lambda a: stack.remove(root_of(a), a.name),
     "python smoke": lambda a: smoke.main(layout_of(a)),
     "python api-check": lambda a: api_check.main(layout_of(a), a.objects),
     "python release": lambda a: release.main(layout_of(a), a.action),
@@ -116,6 +129,17 @@ def parser() -> argparse.ArgumentParser:
     remove.add_argument(
         "--keep-code", action="store_true", help="only unregister it; keep its code and tests"
     )
+
+    stack_group = commands.add_parser("stack", help="add or remove a stack").add_subparsers(
+        dest="stack_action", required=True, metavar="ACTION"
+    )
+    for action, text in (
+        ("add", "switch a stack on, with its seeds, through copier (clean tree only)"),
+        ("remove", "switch a stack off and delete its directory (clean tree only)"),
+    ):
+        sub(stack_group.add_parser, action, text, f"stack {action}").add_argument(
+            "name", nargs="?", default="", metavar="NAME", help="the stack, e.g. db"
+        )
 
     python_group = commands.add_parser("python", help="the Python stack").add_subparsers(
         dest="python", required=True, metavar="ACTION"
