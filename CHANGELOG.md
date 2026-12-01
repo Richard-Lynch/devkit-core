@@ -4,6 +4,15 @@ Releasing is merging a PR that bumps `[project].version` and adds its section he
 merge commit `v<version>` (git tags only; no PyPI).
 Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions: [SemVer](https://semver.org).
 
+## [Unreleased]
+
+### Fixed
+
+- `dk python smoke` retries the MCP probe with backoff (1, 2, 4, 8s; five tries) while a fresh
+  container is healthy but not yet answering: on a loaded host `docker exec` printed nothing
+  (exit 0), which failed the smoke with a JSON error (#5). A reply is final: one without
+  `serverInfo` still fails at once.
+
 ## [0.2.0]
 
 ### Added

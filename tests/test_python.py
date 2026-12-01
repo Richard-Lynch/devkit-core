@@ -216,6 +216,51 @@ def test_smoke_failures_still_remove_the_container(
     assert docker.calls[-1] == ("rm", "--force", "c1")
 
 
+class SlowMcp(FakeDocker):
+    """A fresh container: `docker exec` fails, then prints nothing, then answers (``outs``)."""
+
+    def __init__(self, outs: list[str | None]) -> None:
+        super().__init__([], {})
+        self.outs = outs
+
+    def __call__(self, *args: str) -> str:
+        self.calls.append(args)
+        out = self.outs.pop(0)
+        if out is None:
+            msg = "docker exec failed (1):\nOCI runtime exec failed"
+            raise SmokeError(msg)
+        return out
+
+
+def test_smoke_retries_mcp_until_it_answers(capsys: pytest.CaptureFixture[str]) -> None:
+    slept: list[float] = []
+    docker = SlowMcp([None, "", json.dumps(MCP_REPLY)])
+    smoke.probe_mcp(docker, "c1", sleep=slept.append)
+    assert slept == [1, 2]
+    captured = capsys.readouterr()
+    assert captured.out == "mcp: {'name': 'demo'}\n"
+    assert captured.err == (
+        "mcp: no reply yet (docker exec failed (1):); retrying in 1s\n"
+        "mcp: no reply yet (MCP initialize printed no JSON: ''); retrying in 2s\n"
+    )
+
+
+def test_smoke_gives_up_on_mcp_after_the_backoff() -> None:
+    slept: list[float] = []
+    docker = SlowMcp([""] * (len(smoke.MCP_BACKOFF_S) + 1))
+    with pytest.raises(SmokeError, match="MCP initialize printed no JSON: ''"):
+        smoke.probe_mcp(docker, "c1", sleep=slept.append)
+    assert slept == list(smoke.MCP_BACKOFF_S)
+    assert not docker.outs  # every try was made
+
+
+def test_smoke_does_not_retry_an_mcp_reply() -> None:
+    slept: list[float] = []
+    with pytest.raises(SmokeError, match="returned no serverInfo"):
+        smoke.probe_mcp(SlowMcp(['{"error": {}}']), "c1", sleep=slept.append)
+    assert not slept
+
+
 def test_smoke_times_out(layout: Layout, monkeypatch: pytest.MonkeyPatch) -> None:
     clock = iter([0.0, smoke.TIMEOUT_S + 1.0])
     monkeypatch.setattr(smoke.time, "monotonic", lambda: next(clock))

@@ -8,6 +8,7 @@ host. The MCP probe runs when the app serves MCP (`interfaces` in the answers; M
 import json
 import os
 import subprocess
+import sys
 import time
 from collections.abc import Callable
 from pathlib import Path
@@ -19,6 +20,9 @@ from devkit_core.facts import DkError, Layout
 # checkout's path, so `make clean` (tools/dev.py) finds them.
 CHECKOUT_LABEL: Final = "template-core.checkout"
 TIMEOUT_S: Final = 60
+# Healthy is not yet answering: right after a fresh build on a loaded host, `docker exec` has
+# printed nothing (exit 0). Each pause before the next try; the try after the last one is final.
+MCP_BACKOFF_S: Final = (1, 2, 4, 8)
 # Runs inside the prod container with its own interpreter: POST an MCP initialize, print the reply.
 MCP_INITIALIZE: Final = """
 import json, urllib.request
@@ -96,14 +100,40 @@ def image(layout: Layout) -> str:
     return f"{layout.facts.project_name}:smoke-{checkout}"
 
 
-def probe_mcp(docker: Docker, container: str) -> None:
-    """POST an MCP initialize inside the container and print the server's name.
+def initialize(docker: Docker, container: str) -> object:
+    """One MCP initialize inside the container: the reply, decoded.
 
     Raises:
-        SmokeError: the reply carries no serverInfo.
+        SmokeError: `docker exec` failed, or the probe printed no JSON.
     """
-    reply = json.loads(docker("exec", container, "python", "-c", MCP_INITIALIZE))
-    server = reply.get("result", {}).get("serverInfo")
+    out = docker("exec", container, "python", "-c", MCP_INITIALIZE)
+    try:
+        return json.loads(out)
+    except json.JSONDecodeError as error:
+        msg = f"MCP initialize printed no JSON: {out!r}"
+        raise SmokeError(msg) from error
+
+
+def probe_mcp(docker: Docker, container: str, sleep: Callable[[float], None] = time.sleep) -> None:
+    """POST an MCP initialize inside the container and print the server's name.
+
+    No reply yet is retried with backoff (MCP_BACKOFF_S); a reply is final.
+
+    Raises:
+        SmokeError: still no reply after the last try, or the reply carries no serverInfo.
+    """
+    for delay in MCP_BACKOFF_S:
+        try:
+            reply = initialize(docker, container)
+            break
+        except SmokeError as error:
+            why = str(error).splitlines()[0]
+            print(f"mcp: no reply yet ({why}); retrying in {delay}s", file=sys.stderr)
+            sleep(delay)
+    else:
+        reply = initialize(docker, container)
+    result = reply.get("result") if isinstance(reply, dict) else None
+    server = result.get("serverInfo") if isinstance(result, dict) else None
     if not server:
         msg = f"MCP initialize returned no serverInfo: {reply!r}"
         raise SmokeError(msg)
