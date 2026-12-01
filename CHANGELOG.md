@@ -31,8 +31,9 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions: [Sem
 - `dk stack remove NAME` also deletes the files the stack seeded outside its directory (db's seeds
   in python's `common`, say), which copier leaves because seeds are excluded on update. dk renders
   the template at the repo's `_commit` twice (`copier copy --data-file`, with and without the
-  stack) and deletes what only the first render has, then the directories that leaves empty. No
-  per-stack table: the template's own `_exclude` says what is the stack's.
+  stack) and deletes what only the first render has, if it is byte-identical to that render (an
+  edited file is left with `<path>: edited, left; delete it by hand`), then the directories that
+  leaves empty. No per-stack table: the template's own `_exclude` says what is the stack's.
 
 ## [0.4.0]
 

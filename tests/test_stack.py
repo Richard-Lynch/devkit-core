@@ -302,3 +302,16 @@ def test_a_seed_already_gone_is_skipped(project: Path, capsys: pytest.CaptureFix
     code, out = run(project, capsys, "remove", "db")
     assert code == 0, out
     assert "deleted" not in out
+
+
+def test_an_edited_seed_is_left_with_a_warning(
+    project: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    assert run(project, capsys, "add", "db")[0] == 0
+    seed = project / "python/common/db/seed.txt"
+    seed.write_text("python's db adapter, with the project's change\n")
+    commit(project, "add db, edit its python seed")
+    code, out = run(project, capsys, "remove", "db")
+    assert code == 0, out
+    assert "  python/common/db/seed.txt: edited, left; delete it by hand\n" in out
+    assert seed.read_text() == "python's db adapter, with the project's change\n"

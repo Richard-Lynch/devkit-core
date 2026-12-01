@@ -8,7 +8,8 @@ only way to add a stack. Removing also deletes what copier never rendered in the
 (its lock, say), edits included: it was committed, so git has it, and the files the stack seeded
 outside its directory (the db stack's seeds in python's `common`, say). Copier leaves those, since
 seeds are excluded on update; dk finds them by rendering the template at the repo's version twice,
-with and without the stack, and deletes what only the first render has. Both refuse a dirty
+with and without the stack, and deletes what only the first render has, if it is still exactly as
+rendered (an edited file is left, with a warning, for a person to delete). Both refuse a dirty
 tree, so the change is one reviewable diff. Which stacks exist, and which need which, is the
 template's to say: copier's validators refuse the rest.
 
@@ -86,8 +87,8 @@ def update(root: Path, stacks: list[str], *extra: str) -> None:
         raise StackError(msg)
 
 
-def rendered(root: Path, stacks: list[str]) -> set[str]:
-    """Every path a fresh copy of the repo's template version renders with ``stacks``.
+def rendered(root: Path, stacks: list[str]) -> dict[str, bytes]:
+    """Every file a fresh copy of the repo's template version renders with ``stacks``, by path.
 
     Raises:
         StackError: the answers lack the template's source or version, or copier failed.
@@ -116,14 +117,24 @@ def rendered(root: Path, stacks: list[str]) -> set[str]:
             lines = (result.stderr.strip() or result.stdout.strip()).splitlines()
             msg = f"copier copy failed: {lines[-1] if lines else 'no output'}"
             raise StackError(msg)
-        return {path.relative_to(out).as_posix() for path in out.rglob("*") if path.is_file()}
+        return {
+            path.relative_to(out).as_posix(): path.read_bytes()
+            for path in out.rglob("*")
+            if path.is_file()
+        }
 
 
-def delete(root: Path, rels: list[str]) -> None:
-    """Delete these files (those that exist), then any directory they leave empty."""
-    for rel in rels:
+def delete(root: Path, files: dict[str, bytes]) -> None:
+    """Delete each file still exactly as rendered, then any directory that leaves empty.
+
+    A file the project edited is left, with a warning: it may hold work, so a person decides.
+    """
+    for rel, text in sorted(files.items()):
         path = root / rel
         if not path.is_file():
+            continue
+        if path.read_bytes() != text:
+            print(f"  {rel}: edited, left; delete it by hand")
             continue
         path.unlink()
         print(f"  deleted {rel}")
@@ -180,11 +191,12 @@ def remove(root: Path, name: str) -> int:
         raise StackError(msg)
     require_clean(root)
     rest = [stack for stack in have if stack != name]
-    elsewhere = sorted(  # the stack's own files outside its directory (seeds copier leaves)
-        rel
-        for rel in rendered(root, list(have)) - rendered(root, rest)
-        if not rel.startswith(f"{name}/")
-    )
+    with_stack, without = rendered(root, list(have)), rendered(root, rest)
+    elsewhere = {  # the stack's own files outside its directory (seeds copier leaves)
+        rel: text
+        for rel, text in with_stack.items()
+        if rel not in without and not rel.startswith(f"{name}/")
+    }
     update(root, rest)
     shutil.rmtree(root / name, ignore_errors=True)
     delete(root, elsewhere)
