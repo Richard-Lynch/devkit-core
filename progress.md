@@ -4,7 +4,7 @@ The dk workstream of template-core v2 (Richard-Lynch/template-core#12). A restar
 Releases batch merged PRs: bump `[project].version`, rename CHANGELOG's Unreleased section, the
 owner merges and tags, then template-core's `DEVKIT_CORE_REF` pin is bumped in a template-core PR.
 
-## v0.3.0 (release PR: `feat/dk-stack`)
+## v0.3.0: released (acebeda)
 
 - [x] #5 `dk python smoke`: bounded retry/backoff for the MCP probe (branch `fix/smoke-mcp-retry`).
 - [x] template-core#25 `dk stack add|remove` (branch `feat/dk-stack`); then a template-core PR
@@ -13,6 +13,17 @@ owner merges and tags, then template-core's `DEVKIT_CORE_REF` pin is bumped in a
   for the v0.3.0 tag to pin its SHA.
 - [ ] Requests from the other workstreams (below).
 
+## v0.3.1 (release PR: `feat/repo-undeclared-rulesets`)
+
+- [x] ci-lead (template-core#35): `dk repo check|apply` report and delete live rulesets that no
+  `.github/rulesets/*.json` declares (a removed stack's `ci-<stack>`).
+
 ## Requests from other workstreams
 
-None yet.
+- [ ] lifecycle-lead (L5): generic `dk release tag VERSION [--dry-run]` (host; clean main at
+  origin/main, CI green on HEAD, VERSION newer than the last tag, shipped paths changed per
+  `.github/release-rules.json`), then `make release` + a release skill in each tool repo. Adapt
+  template-core's `tools/release.py` (branch feat/lifecycles).
+- [ ] ci-lead: devkit-core's workflows call workflows-python `@v2` (floating); pin an exact tag.
+  They are headed "managed by template-python-app": find their owner first.
+- [ ] team-lead: template-core#42 module kinds, then #43 the python `integration` kind.
