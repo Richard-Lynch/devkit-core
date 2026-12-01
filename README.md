@@ -45,7 +45,8 @@ or at the repo root as before template-core v2). Errors are one line on stderr, 
 | `dk deps show`                                 | each module's declared and actual dependencies (`make deps`)                                                                                                                                            |
 | `dk deps check [--module M]`                   | fail on a stale `depends_on` or a forbidden import, with file:line and the fix                                                                                                                          |
 | `dk deps sync [--module M]`                    | write `depends_on` from the imports: its only writer (`make deps-sync`)                                                                                                                                 |
-| `dk module new NAME [--description D] [--db]`  | render `<stack>/scaffold/module` with copier (passing the app's `interfaces`), register it in registry.py, format (`make module`)                                                                                                        |
+| `dk module new NAME [--kind K] [--stack S] [--description D] [--db] [--worker]` | render the kind's copier template `<stack>/scaffold/<kind>/` (default `feature`), passing the module's flags and the repo's `package_name`, `interfaces`, `stacks` and `kind` (each kind validates what it needs); register it in registry.py when it renders a `module.py`; record `scaffold: <stack>/<kind>@<template version>` in its MODULE.md; format (`make module`) |
+| `dk module kinds`                              | list the kinds, each with the `# summary:` line of its copier.yml |
 | `dk module remove NAME [--keep-code]`          | delete the module's code and tests (`--keep-code`: keep them), drop its import and `build_NAME(),` from registry.py, rewrite REPO.md's index. Idempotent (finishes what copier started); refuses `common` and a module still imported |
 | `dk stack add\|remove NAME`                   | switch a stack on (with its seeds: `-d reseed=[NAME]`) or off (deleting its directory) by `copier update` at the repo's current template version; refuses a dirty tree; then sets REPO.md's `stacks` and rewrites its index (`make add-stack`/`remove-stack`) |
 | `dk python smoke`                              | build the prod image, wait for healthy, probe `/mcp`, remove it (apps)                                                                                                                                  |
@@ -60,7 +61,8 @@ or at the repo root as before template-core v2). Errors are one line on stderr, 
 deps-sync`") and on imports sync cannot fix: reaching into another module other than through its
 `ports`, `common` importing a module (`common` itself is implicit and never listed), a cycle, a
 layer importing upwards (`domain` < `ports` < `application` < `adapters`; `application` is
-optional), a framework in `domain` or `application`.
+optional), a framework in `domain` or `application`, an outbound adapter (or fake) that subclasses its port
+but that no test runs through the port's contract suite.
 
 ### Release classification
 

@@ -4,7 +4,7 @@ Releasing is merging a PR that bumps `[project].version` and adds its section he
 merge commit `v<version>` (git tags only; no PyPI).
 Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions: [SemVer](https://semver.org).
 
-## [Unreleased]
+## [0.4.0]
 
 ### Added
 
@@ -18,6 +18,28 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions: [Sem
   is one line, exit 1. `--dry-run` checks everything and writes nothing.
 - `make release VERSION=vX.Y.Z [ARGS=--dry-run]` and the `release` skill for devkit-core's own
   releases.
+- Module kinds (template-core#42): `dk module new NAME --kind K` renders the copier template at
+  `<stack>/scaffold/<K>/` (default `feature`); `--stack S` picks the stack when more than one has
+  the kind; `--worker` joins `--db` as a flag. Every kind gets the same `--data`: `name`,
+  `description`, its flags, and the repo's `package_name`, `interfaces`, `stacks` and `kind`, so
+  each kind's own validators say what it needs and dk keeps no table of kinds. A module is
+  registered in registry.py only when its kind renders a `module.py` (an integration serves no
+  interface). `dk module kinds` lists the kinds with each copier.yml's `# summary:` line.
+- MODULE.md `scaffold: <stack>/<kind>@<template version>` (optional in the schema): written by
+  `dk module new`, the provenance a later `dk module diff` needs.
+- `dk deps check` (so `make lint` and the `module-deps` hook): every outbound adapter runs its
+  port's contract suite (template-core#43). A class in a module's `adapters/*.py` or
+  `tests/modules/M/fakes.py` that subclasses a `Protocol` of `ports/outbound.py` needs a test
+  class subclassing a `ContractSuite` (`tests.outbound`) of `tests/modules/M/contract.py` with
+  `implementation = <it>`; else file:line and the fix. Structural implementations are not checked.
+
+### Changed
+
+- REPO.md's `stacks` accept kebab-case names (`web-next`): a stack is a directory and a make
+  prefix, not an import name. MODULE.md names stay snake_case.
+- **Breaking:** the module template moved from `<stack>/scaffold/module/` to
+  `<stack>/scaffold/feature/`; template-core renames it in the same release that pins this one.
+  Only python kinds render so far; a kind in another stack is listed and refused.
 
 ## [0.3.1]
 

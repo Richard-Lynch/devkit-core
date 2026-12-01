@@ -13,7 +13,7 @@ owner merges and tags, then template-core's `DEVKIT_CORE_REF` pin is bumped in a
   for the v0.3.0 tag to pin its SHA.
 - [ ] Requests from the other workstreams (below).
 
-## v0.3.1 (release PR: `feat/repo-undeclared-rulesets`)
+## v0.3.1: released (f6cd20d)
 
 - [x] ci-lead (template-core#35): `dk repo check|apply` report and delete live rulesets that no
   `.github/rulesets/*.json` declares (a removed stack's `ci-<stack>`).
@@ -27,4 +27,15 @@ owner merges and tags, then template-core's `DEVKIT_CORE_REF` pin is bumped in a
   template change: include project.mk on the host before make/bridge.mk (template-core #61, D119).
 - [x] ci-lead: devkit-core's ci.yml/drift.yml pinned to workflows-python `v2`'s commit by SHA (6c9765c) by hand (v3 needs template-core v2's `tools/dev.py env`; no exact tag holds today's v2): a
   documented one-off (team-lead) until devkit-core moves onto template-core v2 after v2.0.0 (OD-10).
-- [ ] team-lead: template-core#42 module kinds, then #43 the python `integration` kind.
+- [x] team-lead: template-core#42 module kinds (dk side, PR #11, v0.4.0); #43's contract check
+  in `dk deps check`; the template side is template-core `feat/module-kinds` (D120) and PR #56.
+- [x] web-next (template-core#39): REPO.md `stacks` accept kebab-case (v0.4.0).
+
+## v0.4.0 (release PR: `feat/module-kinds`): #10 `dk release tag` + #11 module kinds
+
+## Next (v0.5.0)
+
+- [ ] lifecycle-lead (#40): `dk template-why FILE...`, `dk friction DRAFT.md [--dry-run]`, and
+  `dk release tag` commenting on friction issues closed since the previous tag; labels as code.
+- [ ] db-layer: `dk stack remove` also deletes the stack's files outside its directory (seeds in
+  python's `common`), found by rendering the template at `_commit` with and without the stack.

@@ -13,7 +13,8 @@ from devkit_core.facts import DkError
 
 VALID = {
     "repo": (
-        "name: demo-proj\nsummary: A demo.\nowner: '@me'\nstacks: [python]\nentrypoints: [make]\n"
+        "name: demo-proj\nsummary: A demo.\nowner: '@me'\nstacks: [python, web-next]\n"
+        "entrypoints: [make]\n"
     ),
     "purpose": "name: docs\npurpose: Docs.\nowner: project\ncommitted: true\ncontents: [guides]\n",
     "module": (
@@ -24,7 +25,9 @@ VALID = {
 # (kind, the valid block with one line replaced or added, what dk says)
 INVALID = [
     ("repo", ("name: demo-proj", "name: Demo"), "does not match"),
-    ("repo", ("stacks: [python]", "stacks: [python, python]"), "items must be unique"),
+    ("repo", ("stacks: [python, web-next]", "stacks: [python, python]"), "items must be unique"),
+    ("repo", ("stacks: [python, web-next]", "stacks: [web-]"), "does not match"),
+    ("repo", ("stacks: [python, web-next]", "stacks: [Web]"), "does not match"),
     ("repo", ("summary: A demo.", "summary: ''"), "shorter than 1"),
     ("repo", ("entrypoints: [make]", "entrypoints: make"), "expected array"),
     ("purpose", ("committed: true", "committed: 'true'"), "expected boolean"),

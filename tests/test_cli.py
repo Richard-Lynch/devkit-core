@@ -38,6 +38,8 @@ def test_no_command_is_a_usage_error(capsys: pytest.CaptureFixture[str]) -> None
         ["deps", "check", "--module", "m"],
         ["deps", "sync"],
         ["module", "new", "notes", "--db", "--description", "d"],
+        ["module", "new", "gh", "--kind", "integration", "--stack", "python", "--worker"],
+        ["module", "kinds"],
         ["module", "remove", "hello", "--keep-code"],
         ["stack", "add", "db"],
         ["stack", "remove", "db"],
@@ -55,7 +57,7 @@ def test_every_command_parses_to_a_handler(argv: list[str]) -> None:
 
 
 def test_every_handler_has_a_command() -> None:
-    assert len(HANDLERS) == 17
+    assert len(HANDLERS) == 18
 
 
 def test_root_defaults_to_the_git_checkout(
