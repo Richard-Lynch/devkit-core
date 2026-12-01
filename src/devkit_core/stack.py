@@ -5,9 +5,12 @@ answer changed, at the template version the repo is already on (`--vcs-ref=:curr
 the stack and nothing else. Adding also passes `-d reseed=[NAME]`: seeded files are written on copy
 only, and this is how the new stack's seeds arrive (template-core S9), so `make add-stack` is the
 only way to add a stack. Removing also deletes what copier never rendered in the stack's directory
-(its lock, say), edits included: it was committed, so git has it. Both refuse a dirty tree, so the
-change is one reviewable diff. Which stacks exist, and which need which, is the template's to say:
-copier's validators refuse the rest.
+(its lock, say), edits included: it was committed, so git has it, and the files the stack seeded
+outside its directory (the db stack's seeds in python's `common`, say). Copier leaves those, since
+seeds are excluded on update; dk finds them by rendering the template at the repo's version twice,
+with and without the stack, and deletes what only the first render has. Both refuse a dirty
+tree, so the change is one reviewable diff. Which stacks exist, and which need which, is the
+template's to say: copier's validators refuse the rest.
 
 dk then does what copier cannot: REPO.md is the project's (seeded), so dk sets its `stacks` and
 rewrites its index, and `make check` passes as left. The dev container's config changes with the
@@ -18,6 +21,7 @@ import json
 import re
 import shutil
 import subprocess
+import tempfile
 from pathlib import Path
 
 from devkit_core import docs, facts, frontmatter
@@ -82,6 +86,53 @@ def update(root: Path, stacks: list[str], *extra: str) -> None:
         raise StackError(msg)
 
 
+def rendered(root: Path, stacks: list[str]) -> set[str]:
+    """Every path a fresh copy of the repo's template version renders with ``stacks``.
+
+    Raises:
+        StackError: the answers lack the template's source or version, or copier failed.
+    """
+    answers = facts.load(root).answers
+    source, version = answers.get("_src_path"), answers.get("_commit")
+    if not isinstance(source, str) or not isinstance(version, str):
+        msg = f"{facts.ANSWERS} has no _src_path/_commit: copier cannot render this repo's template"
+        raise StackError(msg)
+    data: dict[str, facts.Answer] = {k: v for k, v in answers.items() if not k.startswith("_")}
+    data["stacks"] = list[facts.Scalar](stacks)
+    with tempfile.TemporaryDirectory() as tmp:
+        answers_json = Path(tmp) / "answers.json"  # JSON is YAML: copier's --data-file reads it
+        answers_json.write_text(json.dumps(data))
+        out = Path(tmp) / "render"
+        argv = [
+            "copier", "copy", "--defaults", "--quiet", "--vcs-ref", version,
+            "--data-file", str(answers_json), source, str(out),
+        ]  # fmt: skip
+        try:
+            result = subprocess.run(argv, cwd=root, capture_output=True, text=True, check=False)
+        except FileNotFoundError:
+            msg = "copier is not on PATH (the devcontainer has it; run this through `make`)"
+            raise StackError(msg) from None
+        if result.returncode != 0:
+            lines = (result.stderr.strip() or result.stdout.strip()).splitlines()
+            msg = f"copier copy failed: {lines[-1] if lines else 'no output'}"
+            raise StackError(msg)
+        return {path.relative_to(out).as_posix() for path in out.rglob("*") if path.is_file()}
+
+
+def delete(root: Path, rels: list[str]) -> None:
+    """Delete these files (those that exist), then any directory they leave empty."""
+    for rel in rels:
+        path = root / rel
+        if not path.is_file():
+            continue
+        path.unlink()
+        print(f"  deleted {rel}")
+        parent = path.parent
+        while parent != root and not any(parent.iterdir()):
+            parent.rmdir()
+            parent = parent.parent
+
+
 def finish(root: Path, name: str, done: str) -> int:
     """REPO.md's `stacks` and index after the change, then say what happened."""
     layout = Layout(facts.load(root))
@@ -128,6 +179,13 @@ def remove(root: Path, name: str) -> int:
         msg = f"{name} is not a stack here ([{', '.join(have)}])"
         raise StackError(msg)
     require_clean(root)
-    update(root, [stack for stack in have if stack != name])
+    rest = [stack for stack in have if stack != name]
+    elsewhere = sorted(  # the stack's own files outside its directory (seeds copier leaves)
+        rel
+        for rel in rendered(root, list(have)) - rendered(root, rest)
+        if not rel.startswith(f"{name}/")
+    )
+    update(root, rest)
     shutil.rmtree(root / name, ignore_errors=True)
+    delete(root, elsewhere)
     return finish(root, name, "removed")

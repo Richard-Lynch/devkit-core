@@ -21,7 +21,10 @@ _exclude:
   - "{% if _copier_operation == 'update' and 'core' not in reseed %}/REPO.md{% endif %}"
   - "{% if _copier_operation == 'update' and 'db' not in reseed %}/db/seed.txt{% endif %}"
   - "{% if _copier_operation == 'update' and 'python' not in reseed %}/python/seed.txt{% endif %}"
-_skip_if_exists: [/REPO.md, /db/seed.txt, /python/seed.txt]
+  # db seeds a file inside python/, as template-core's db stack seeds python's `common`
+  - "{% if 'db' not in stacks or (_copier_operation == 'update' and 'db' not in reseed) %}\
+/python/common/db/seed.txt{% endif %}"
+_skip_if_exists: [/REPO.md, /db/seed.txt, /python/seed.txt, /python/common/db/seed.txt]
 
 project_name:
   type: str
@@ -82,6 +85,7 @@ def project(tmp_path: Path) -> Path:
         "template/REPO.md.jinja": REPO_MD,
         **stack_files("python"),
         **stack_files("db"),
+        "template/python/common/db/seed.txt": "python's db adapter\n",
     }
     for rel, text in files.items():
         write(template / rel, text)
@@ -239,3 +243,62 @@ def test_without_repo_md_only_the_index_complains(
     assert (project / "db/owned.txt").is_file()
     assert not (project / "REPO.md").exists()
     assert "REPO.md: stacks updated" not in out
+
+
+def test_remove_deletes_the_stacks_seeds_outside_its_directory(
+    project: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    assert run(project, capsys, "add", "db")[0] == 0
+    assert (project / "python/common/db/seed.txt").read_text() == "python's db adapter\n"
+    commit(project, "add db")
+    code, out = run(project, capsys, "remove", "db")
+    assert code == 0, out
+    assert "  deleted python/common/db/seed.txt\n" in out
+    assert not (project / "python/common").exists()  # the directories it leaves empty go too
+    assert (project / "python/seed.txt").is_file()  # python's own seeds stay
+
+
+def test_remove_needs_the_template_source(
+    project: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    answers = project / ".copier-answers.yml"
+    text = "".join(
+        line
+        for line in answers.read_text().splitlines(keepends=True)
+        if not line.startswith("_src_path")
+    )
+    answers.write_text(text)
+    commit(project, "no source")
+    code, out = run(project, capsys, "remove", "python")
+    assert (code, out) == (
+        1,
+        (
+            "dk: .copier-answers.yml has no _src_path/_commit: copier cannot render this repo's "
+            "template\n"
+        ),
+    )
+
+
+def test_a_render_that_fails_says_why(project: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    answers = project / ".copier-answers.yml"
+    answers.write_text(answers.read_text().replace("_commit: v1.0.0", "_commit: v9.9.9"))
+    commit(project, "an unknown version")
+    code, out = run(project, capsys, "remove", "python")
+    assert code == 1
+    assert out.splitlines()[-1].startswith("dk: copier copy failed: ")
+    assert git(project, "status", "--porcelain") == ""
+
+
+def test_copier_missing_on_remove(project: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("PATH", str(Path(shutil.which("git") or "git").parent))
+    with pytest.raises(StackError, match="copier is not on PATH"):
+        stack.remove(project, "python")
+
+
+def test_a_seed_already_gone_is_skipped(project: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    assert run(project, capsys, "add", "db")[0] == 0
+    (project / "python/common/db/seed.txt").unlink()
+    commit(project, "add db, drop its python seed")
+    code, out = run(project, capsys, "remove", "db")
+    assert code == 0, out
+    assert "deleted" not in out
