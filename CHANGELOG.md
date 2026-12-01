@@ -14,6 +14,11 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions: [Sem
   leaves its `ci-<stack>` ruleset requiring a check that never runs. Organisation rulesets are left
   alone, and so is everything in a repo without a `.github/rulesets/` directory.
 
+### Internal
+
+- CI calls workflows-python at the exact `v3.2.0` (was the floating `v2`), a one-off pin by hand
+  until this repo moves onto template-core v2.
+
 ## [0.3.0]
 
 ### Added

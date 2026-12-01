@@ -8,7 +8,7 @@ permissions:
   contents: read
 jobs:
   template:
-    uses: Richard-Lynch/workflows-python/.github/workflows/drift.yml@v2
+    uses: Richard-Lynch/workflows-python/.github/workflows/drift.yml@v3.2.0 # one-off pin until devkit-core moves to template-core v2 (OD-10, template-core#41 F3)
     permissions:
       contents: read
       packages: read
