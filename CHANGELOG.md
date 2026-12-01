@@ -4,6 +4,21 @@ Releasing is merging a PR that bumps `[project].version` and adds its section he
 merge commit `v<version>` (git tags only; no PyPI).
 Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions: [SemVer](https://semver.org).
 
+## [Unreleased]
+
+### Added
+
+- `dk release tag VERSION [--dry-run]` (lifecycle L5, shared by every tool repo and template-core):
+  on the host, it pushes the annotated tag `VERSION` on HEAD only when HEAD is a clean `main` at
+  `origin/main` (after a fetch), at least one CI run exists for HEAD and every one completed
+  successfully (`gh run list --commit`), VERSION is `vX.Y.Z` and newer (semver) than the newest
+  `v*` tag, a path matching `shipped` in `.github/release-rules.json` (and not template-owned)
+  changed since that tag (the first release needs none), and `[project].version` (`python/`'s
+  pyproject.toml, else the root's, when there is one) equals VERSION without the `v`. Each refusal
+  is one line, exit 1. `--dry-run` checks everything and writes nothing.
+- `make release VERSION=vX.Y.Z [ARGS=--dry-run]` and the `release` skill for devkit-core's own
+  releases.
+
 ## [0.3.1]
 
 ### Changed

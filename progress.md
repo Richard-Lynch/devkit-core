@@ -20,10 +20,11 @@ owner merges and tags, then template-core's `DEVKIT_CORE_REF` pin is bumped in a
 
 ## Requests from other workstreams
 
-- [ ] lifecycle-lead (L5): generic `dk release tag VERSION [--dry-run]` (host; clean main at
-  origin/main, CI green on HEAD, VERSION newer than the last tag, shipped paths changed per
-  `.github/release-rules.json`), then `make release` + a release skill in each tool repo. Adapt
-  template-core's `tools/release.py` (branch feat/lifecycles).
+- [x] lifecycle-lead: `dk release tag VERSION [--dry-run]` for L5 (branch `feat/release-tag`), plus
+  `make release` and the `release` skill here. Open: `HOST_TARGETS += release` in project.mk does
+  not reach the bridge, because the template-owned Makefile includes project.mk only in the
+  devcontainer (template-core v2's too), so the host still forwards `make release`. That needs a
+  template change: include project.mk on the host before make/bridge.mk (template-core #61, D119).
 - [x] ci-lead: devkit-core's ci.yml/drift.yml pinned to workflows-python `v2`'s commit by SHA (6c9765c) by hand (v3 needs template-core v2's `tools/dev.py env`; no exact tag holds today's v2): a
   documented one-off (team-lead) until devkit-core moves onto template-core v2 after v2.0.0 (OD-10).
 - [ ] team-lead: template-core#42 module kinds, then #43 the python `integration` kind.
