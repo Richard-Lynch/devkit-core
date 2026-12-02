@@ -31,17 +31,13 @@ owner merges and tags, then template-core's `DEVKIT_CORE_REF` pin is bumped in a
   in `dk deps check`; the template side is template-core `feat/module-kinds` (D120) and PR #56.
 - [x] web-next (template-core#39): REPO.md `stacks` accept kebab-case (v0.4.0).
 
-## v0.4.0 (release PR: `feat/module-kinds`): #10 `dk release tag` + #11 module kinds
+## v0.4.0: released (5bb798f): #10 `dk release tag` + #11 module kinds
 
 ## Next (v0.5.0)
 
 - [x] lifecycle-lead (#40): `dk template-why FILE...`, `dk friction DRAFT.md [--dry-run]
   [--no-search]`, and `dk release tag` commenting on friction issues closed since the previous tag
   (gated on `gh repo view` = template-core); `labels` in repo-settings.json (`feat/friction`).
-- [ ] db-layer: `dk stack remove` also deletes the stack's files outside its directory (seeds in
-  python's `common`), found by rendering the template at `_commit` with and without the stack.
-- [ ] lifecycle-lead (#40): `dk template-why FILE...`, `dk friction DRAFT.md [--dry-run]`, and
-  `dk release tag` commenting on friction issues closed since the previous tag; labels as code.
 - [x] db-layer: `dk stack remove` also deletes the stack's files outside its directory (seeds in
   python's `common`), found by rendering the template at `_commit` with and without the stack
   (branch `feat/stack-remove-seeds`).
