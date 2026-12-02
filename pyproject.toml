@@ -2,7 +2,7 @@
 # and the dev/docs groups are managed by template-python-app: change them in the template (F3).
 [project]
 name = "devkit-core"
-version = "0.4.0"
+version = "0.5.0"
 description = "Versioned behaviour for template-core repos: the dk CLI"
 readme = "README.md"
 requires-python = ">=3.13"
