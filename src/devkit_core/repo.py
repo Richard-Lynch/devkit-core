@@ -6,7 +6,8 @@
 Declared in `.github/rulesets/*.json` (one ruleset per file, matched to GitHub's by name; GitHub
 layers every ruleset that targets a ref, so a stack adds its own file) and
 `.github/repo-settings.json` (merge settings, deployment environments with their branch policy,
-GitHub Pages). Only what the files set is compared; other live settings are left alone, except
+GitHub Pages, issue labels). Only what the files set is compared; other live settings are left
+alone (a label nobody declares is never deleted), except
 rulesets: once `.github/rulesets/` exists it declares every ruleset of the repository, so a live
 one no file declares (a removed stack's `ci-<stack>`, whose required check would never run again)
 is a difference, and apply deletes it. Rulesets inherited from the organisation are not the
@@ -17,6 +18,7 @@ repository admin, which CI's token is not.
 import json
 import subprocess
 import tempfile
+import urllib.parse
 from pathlib import Path
 from typing import NotRequired, TypedDict
 
@@ -36,10 +38,20 @@ class Pages(TypedDict):
     path: str
 
 
+class Label(TypedDict):
+    name: str
+    color: NotRequired[str]
+    description: NotRequired[str]
+
+
 class Declared(TypedDict):
     settings: Object
     environments: NotRequired[dict[str, Environment]]
     pages: NotRequired[Pages | None]
+    labels: NotRequired[list[Label]]
+
+
+LABEL_FIELDS = ("color", "description")
 
 
 class RepoError(DkError):
@@ -234,6 +246,29 @@ class Repo:
         source = as_object(self.gh("GET", f"repos/{name}/pages")).get("source")
         return [] if source == want else [f"pages: want {want}, live {source}"]
 
+    def live_labels(self, name: str) -> dict[str, Object]:
+        """The repository's labels by lowercased name (GitHub's names ignore case)."""
+        listed = as_objects(self.gh("GET", f"repos/{name}/labels?per_page=100"))
+        return {str(label.get("name", "")).lower(): label for label in listed}
+
+    def label_differences(self, name: str, want: list[Label]) -> list[str]:
+        if not want:
+            return []
+        live = self.live_labels(name)
+        found: list[str] = []
+        for label in want:
+            have = live.get(label["name"].lower())
+            if have is None:
+                found.append(f"label {label['name']!r}: missing")
+                continue
+            for field in LABEL_FIELDS:
+                mine = label.get(field)
+                if mine is not None and have.get(field) != mine:
+                    found.append(
+                        f"label {label['name']!r} {field}: want {mine!r}, live {have.get(field)!r}"
+                    )
+        return found
+
     def differences(self, name: str) -> list[str]:
         """Every way the live repository differs from the files."""
         want = self.declared()
@@ -242,6 +277,7 @@ class Repo:
             *self.settings_differences(name, want["settings"]),
             *self.environment_differences(name, want.get("environments", {})),
             *self.pages_differences(name, want.get("pages")),
+            *self.label_differences(name, want.get("labels", [])),
         ]
 
     def apply_environments(self, name: str, want: dict[str, Environment]) -> None:
@@ -259,6 +295,21 @@ class Repo:
         method = "PUT" if self.exists(f"repos/{name}/pages") else "POST"
         self.gh(method, f"repos/{name}/pages", {"source": want})
 
+    def apply_labels(self, name: str, want: list[Label]) -> None:
+        """Create a missing label, update a differing one; never delete an undeclared one."""
+        if not want:
+            return
+        live = self.live_labels(name)
+        for label in want:
+            have = live.get(label["name"].lower())
+            if have is None:
+                self.gh("POST", f"repos/{name}/labels", label)
+                continue
+            wanted = {f: label.get(f) for f in LABEL_FIELDS if label.get(f) is not None}
+            if any(have.get(field) != value for field, value in wanted.items()):
+                path = f"repos/{name}/labels/{urllib.parse.quote(str(have['name']), safe='')}"
+                self.gh("PATCH", path, wanted)
+
     def apply(self, name: str) -> None:
         live = self.live_rulesets(name)
         for title, want in self.rulesets().items():
@@ -272,6 +323,7 @@ class Repo:
         self.gh("PATCH", f"repos/{name}", want["settings"])
         self.apply_environments(name, want.get("environments", {}))
         self.apply_pages(name, want.get("pages"))
+        self.apply_labels(name, want.get("labels", []))
 
 
 def main(root: Path, action: str, github: GitHub | None = None) -> int:

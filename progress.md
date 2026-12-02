@@ -35,7 +35,8 @@ owner merges and tags, then template-core's `DEVKIT_CORE_REF` pin is bumped in a
 
 ## Next (v0.5.0)
 
-- [ ] lifecycle-lead (#40): `dk template-why FILE...`, `dk friction DRAFT.md [--dry-run]`, and
-  `dk release tag` commenting on friction issues closed since the previous tag; labels as code.
+- [x] lifecycle-lead (#40): `dk template-why FILE...`, `dk friction DRAFT.md [--dry-run]
+  [--no-search]`, and `dk release tag` commenting on friction issues closed since the previous tag
+  (gated on `gh repo view` = template-core); `labels` in repo-settings.json (`feat/friction`).
 - [ ] db-layer: `dk stack remove` also deletes the stack's files outside its directory (seeds in
   python's `common`), found by rendering the template at `_commit` with and without the stack.

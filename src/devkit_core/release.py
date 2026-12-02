@@ -13,16 +13,23 @@ Runs on the host: it pushes as you and asks `gh` about CI. It refuses (one line,
 When the repo has `[project].version` (python/pyproject.toml, else the root's), it must equal
 VERSION without the `v`. Then it creates the annotated tag VERSION on HEAD and pushes it to
 origin; `--dry-run` runs every check and says what it would do, writing nothing.
+
+Releasing template-core itself (`gh repo view` names `friction.TEMPLATE_CORE`) closes the friction
+loop: after the push, every `friction` issue closed since the previous tag's date gets a comment,
+"fixed in VERSION: take it with `make update`". Any other repo skips this, so nobody passes a flag
+and no other repo can comment there by mistake.
 """
 
 import json
 import re
 import subprocess
 import tomllib
+from datetime import datetime
 from pathlib import Path
 
 from devkit_core.classify import RULES, git, load_rules, matches
 from devkit_core.facts import DkError
+from devkit_core.friction import LABEL, TEMPLATE_CORE
 
 VERSION = re.compile(r"v(\d+)\.(\d+)\.(\d+)")
 SHOWN = 3  # failing CI runs named in a refusal
@@ -167,6 +174,57 @@ def check_pyproject(root: Path, version: str) -> None:
         raise DkError(msg)
 
 
+def fixed_friction(root: Path, previous: str | None) -> list[int]:
+    """The friction issues closed since ``previous`` was tagged (every closed one without it).
+
+    Raises:
+        DkError: gh failed or answered with an unexpected shape.
+    """
+    since = None
+    query = ["--state", "closed", "--limit", "1000"]
+    if previous is not None:
+        stamp = git(
+            root, "for-each-ref", "--format=%(creatordate:iso-strict)", f"refs/tags/{previous}"
+        )
+        since = datetime.fromisoformat(stamp.strip())
+        query += ["--search", f"closed:>={since.date().isoformat()}"]
+    out = gh(
+        root, "issue", "list", "-R", TEMPLATE_CORE, "--label", LABEL, *query,
+        "--json", "number,closedAt",
+    )  # fmt: skip
+    issues = json.loads(out or "[]")
+    if not isinstance(issues, list):
+        msg = f"gh issue list: unexpected output {out.strip()[:80]!r}"
+        raise DkError(msg)
+    return sorted(
+        int(issue["number"])
+        for issue in issues
+        if isinstance(issue, dict)
+        and (since is None or datetime.fromisoformat(str(issue["closedAt"])) >= since)
+    )
+
+
+def announce(root: Path, version: str, previous: str | None) -> None:
+    """Comment on the friction issues this release fixed, when the repo is template-core.
+
+    Raises:
+        DkError: gh failed; the tag is pushed already, and the message says so.
+    """
+    try:
+        name = gh(root, "repo", "view", "--json", "nameWithOwner", "--jq", ".nameWithOwner")
+        if name.strip() != TEMPLATE_CORE:
+            return
+        fixed = fixed_friction(root, previous)
+        for number in fixed:
+            text = f"fixed in {version}: take it with `make update`"
+            gh(root, "issue", "comment", str(number), "-R", TEMPLATE_CORE, "--body", text)
+    except DkError as error:
+        msg = f"pushed {version}, but commenting on friction issues failed: {error}"
+        raise DkError(msg) from None
+    listed = ", ".join(f"#{number}" for number in fixed) or "none"
+    print(f"friction issues fixed in {version}: {listed}")
+
+
 def tag(root: Path, version: str, *, dry_run: bool) -> int:
     semver(version)
     head = check_main(root)
@@ -185,4 +243,5 @@ def tag(root: Path, version: str, *, dry_run: bool) -> int:
     git(root, "tag", "--annotate", version, "--message", version, head)
     git(root, "push", "--quiet", "origin", f"refs/tags/{version}")
     print(f"pushed {version}")
+    announce(root, version, previous)
     return 0

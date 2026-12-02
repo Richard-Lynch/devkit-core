@@ -314,3 +314,43 @@ def test_the_cli_reports_gh_errors_in_one_line(
 def test_unexpected_shapes_are_errors(value: object) -> None:
     with pytest.raises(RepoError, match="expected a JSON"):
         repo.as_objects(value)
+
+
+FRICTION = {"name": "friction", "color": "d93f0b", "description": "the template got in the way"}
+
+
+def labelled(root: Path, put: Writer, live: object) -> tuple[Repo, FakeGitHub]:
+    put(".github/repo-settings.json", json.dumps({**SETTINGS, "labels": [FRICTION]}))
+    table = matching_api(root)
+    table["GET", "repos/o/r/labels?per_page=100"] = live
+    github = FakeGitHub(root, table)
+    return Repo(root, github), github
+
+
+def test_a_declared_label_that_matches_is_no_difference(declared: Path, put: Writer) -> None:
+    live = [{**FRICTION, "name": "Friction", "id": 1}, {"name": "bug", "color": "ffffff"}]
+    local, github = labelled(declared, put, live)
+    assert local.differences("o/r") == []
+    local.apply("o/r")
+    assert not [write for write in github.writes if "labels" in write[1]]  # bug is not deleted
+
+
+def test_a_missing_label_is_reported_and_created(declared: Path, put: Writer) -> None:
+    local, github = labelled(declared, put, [{"name": "bug", "color": "ffffff"}])
+    assert local.differences("o/r") == ["label 'friction': missing"]
+    local.apply("o/r")
+    assert ("POST", "repos/o/r/labels") in github.writes
+    assert not [write for write in github.writes if write[0] == "DELETE"]
+
+
+def test_a_differing_label_is_reported_and_updated(declared: Path, put: Writer) -> None:
+    live = [{**FRICTION, "color": "ffffff"}, {"name": "x y", "color": "000000"}]
+    local, github = labelled(declared, put, live)
+    assert local.differences("o/r") == ["label 'friction' color: want 'd93f0b', live 'ffffff'"]
+    local.apply("o/r")
+    assert ("PATCH", "repos/o/r/labels/friction") in github.writes
+
+
+def test_without_declared_labels_live_labels_are_not_read(declared: Path) -> None:
+    table = matching_api(declared)  # no labels entry: reading it would 404
+    assert Repo(declared, FakeGitHub(declared, table)).differences("o/r") == []
