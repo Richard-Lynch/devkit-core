@@ -192,13 +192,37 @@ def test_gh_missing_or_failing_is_one_line(repo: Path, monkeypatch: pytest.Monke
     ("url", "shown"),
     [
         ("https://user:ghp_s3cr3t@github.com/me/demo-proj.git", "me/demo-proj"),
+        ("https://user:p@ss@s3cr3t@github.com/me/demo-proj.git", "me/demo-proj"),
+        ("https://github.com/me/demo-proj", "me/demo-proj"),
+        ("ssh://git@github.com/me/demo-proj.git", "me/demo-proj"),
         ("git@github.com:me/demo-proj.git", "me/demo-proj"),
         ("https://oauth2:glpat-s3cr3t@gitlab.example.com/me/demo-proj.git", "unknown"),
+        ("https://s3cr3t@evil.example/github.com/me/demo-proj.git", "unknown"),
+        ("https://github.com.evil.example/me/demo-proj.git", "unknown"),
+        ("git@github.com:me/demo-proj.git:s3cr3t", "unknown"),
+        ("https://github.com/me/demo proj/x", "unknown"),
+        ("/srv/git/demo-proj.git", "unknown"),
     ],
-    ids=["token-in-https", "ssh", "not-github"],
+    ids=[
+        "token-in-https",
+        "at-in-password",
+        "plain-https",
+        "ssh-scheme",
+        "scp",
+        "not-github",
+        "github-in-path",
+        "github-prefix-host",
+        "scp-trailing",
+        "odd-path",
+        "local",
+    ],
 )
-def test_the_remote_is_only_its_slug_never_the_url(repo: Path, url: str, shown: str) -> None:
-    """The issue is public: a token in origin's URL must never reach it."""
-    git(repo, "remote", "add", "origin", url)
-    assert friction.remote(repo) == shown
-    assert "s3cr3t" not in friction.remote(repo)
+def test_the_remote_is_only_its_slug_never_the_url(url: str, shown: str) -> None:
+    """The issue is public: nothing from origin's URL but owner/repo may reach it."""
+    assert friction.slug(url) == shown
+    assert "s3cr3t" not in friction.slug(url)
+
+
+def test_the_remote_comes_from_origin(repo: Path) -> None:
+    git(repo, "remote", "add", "origin", "https://user:p@ss@s3cr3t@github.com/me/demo-proj.git")
+    assert friction.remote(repo) == "me/demo-proj"

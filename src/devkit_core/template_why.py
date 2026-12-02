@@ -17,7 +17,6 @@ answer, and dk says the render was skipped. `dk friction` attaches these blocks 
 """
 
 import json
-import re
 import subprocess
 import tempfile
 from dataclasses import dataclass
@@ -86,16 +85,6 @@ def data(known: Facts) -> str:
     return json.dumps({k: v for k, v in known.answers.items() if not k.startswith("_")})
 
 
-# A URL's credentials (`https://user:token@host/...`): copier's git errors can echo the source URL,
-# and `dk friction` files this report on a public repo.
-CREDENTIALS = re.compile(r"(\b[a-z][a-z0-9+.-]*://)[^/@\s]+@", re.IGNORECASE)
-
-
-def redact(text: str) -> str:
-    """``text`` with any URL's ``user:password@`` removed."""
-    return CREDENTIALS.sub(r"\1", text)
-
-
 def render(known: Facts, dest: Path) -> Render:
     """``copier copy`` the template at ``_commit`` with the repo's answers into ``dest``."""
     commit, source = known.answers.get("_commit"), known.answers.get("_src_path")
@@ -112,8 +101,9 @@ def render(known: Facts, dest: Path) -> Render:
     except FileNotFoundError:
         return Render(None, "copier is not on PATH (the devcontainer has it)")
     if result.returncode != 0:
-        lines = (result.stderr or result.stdout).strip().splitlines()
-        return Render(None, f"copier failed: {redact(lines[-1]) if lines else 'no output'}")
+        # Not copier's output: it can name the template's URL, credentials and all, and this
+        # report goes into public friction issues. The person can rerun copier to see why.
+        return Render(None, f"copier failed (exit {result.returncode})")
     return Render(dest)
 
 

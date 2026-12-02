@@ -5,6 +5,7 @@ marker spellings), a headerless owned lock file, the python stack's hello exampl
 module file; a project is copied from it and committed.
 """
 
+import subprocess
 from pathlib import Path
 
 import pytest
@@ -136,7 +137,7 @@ def test_without_copier_the_markers_still_answer(
     )
 
 
-def test_a_failed_render_is_skipped_with_copiers_reason(
+def test_a_failed_render_is_skipped_with_its_exit_code(
     project: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     answers = project / ".copier-answers.yml"
@@ -144,7 +145,7 @@ def test_a_failed_render_is_skipped_with_copiers_reason(
     out = why(project, capsys, "README.md")
     assert "  owner: seeded" in out
     assert "  template version: v9.9.9\n" in out
-    assert "render skipped (copier failed: " in out
+    assert "render skipped (copier failed (exit " in out
 
 
 def test_answers_without_a_commit_skip_the_render(
@@ -190,7 +191,20 @@ def test_copier_is_given_the_answers_without_its_own_keys(project: Path) -> None
     assert '"package_name": "demo_proj"' in template_why.data(known)
 
 
-def test_a_failed_render_never_shows_credentials() -> None:
-    line = "fatal: unable to access 'https://user:ghp_s3cr3t@github.com/o/t.git/': 403"
-    assert template_why.redact(line) == "fatal: unable to access 'https://github.com/o/t.git/': 403"
-    assert template_why.redact("no url here") == "no url here"
+def test_a_failed_render_never_shows_copiers_output(
+    repo: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Copier's error can name the template URL with its credentials; the reason must not."""
+
+    def run(argv: list[str], **_: object) -> subprocess.CompletedProcess[str]:
+        stderr = "fatal: https://user:p@ss@s3cr3t@github.com/o/t.git: 403"
+        return subprocess.CompletedProcess(argv, 128, "", stderr)
+
+    monkeypatch.setattr(template_why.subprocess, "run", run)
+    answers = repo / ".copier-answers.yml"
+    answers.write_text(
+        answers.read_text() + "_src_path: https://user:p@ss@s3cr3t@github.com/o/t.git\n"
+    )
+    found = template_why.render(template_why.facts.load(repo), repo / "out")
+    assert found.root is None
+    assert found.skipped == "copier failed (exit 128)"
