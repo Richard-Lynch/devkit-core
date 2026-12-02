@@ -26,6 +26,7 @@ import subprocess
 import tempfile
 from dataclasses import dataclass
 from pathlib import Path
+from urllib.parse import urlsplit
 
 from devkit_core import __version__, facts, template_why
 from devkit_core.facts import DkError
@@ -114,7 +115,38 @@ def parse(path: Path) -> Draft:
     return Draft(title.group(1).strip(), text, [p for p in paths if p])
 
 
+# owner/repo as GitHub spells them; anything else is not reported.
+SLUG = re.compile(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+")
+SCP = re.compile(r"git@github\.com:(?P<path>[^\s:@]+)")
+
+
+def slug(url: str) -> str:
+    """``owner/repo`` of a GitHub remote URL, else ``unknown``; never any other part of the URL.
+
+    A scheme URL (``https://``, ``ssh://``) must have the host github.com; its userinfo (where a
+    token would be) is never read. The scp form must be exactly ``git@github.com:owner/repo``.
+    """
+    url = url.strip()
+    if "://" in url:
+        try:
+            parts = urlsplit(url)
+            host = parts.hostname
+        except ValueError:
+            return "unknown"
+        path = parts.path if host == "github.com" else ""
+    elif found := SCP.fullmatch(url):
+        path = found["path"]
+    else:
+        path = ""
+    path = path.strip("/").removesuffix(".git")
+    return path if SLUG.fullmatch(path) else "unknown"
+
+
 def remote(root: Path) -> str:
+    """Origin as ``owner/repo``, never its URL.
+
+    A remote URL can carry credentials, and the issue is public.
+    """
     found = subprocess.run(
         ["git", "remote", "get-url", "origin"],
         cwd=root,
@@ -122,7 +154,7 @@ def remote(root: Path) -> str:
         text=True,
         check=False,
     )
-    return found.stdout.strip() if found.returncode == 0 else "none (no origin remote)"
+    return slug(found.stdout) if found.returncode == 0 else "none (no origin remote)"
 
 
 def body(root: Path, draft: Draft) -> str:

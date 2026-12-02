@@ -101,8 +101,9 @@ def render(known: Facts, dest: Path) -> Render:
     except FileNotFoundError:
         return Render(None, "copier is not on PATH (the devcontainer has it)")
     if result.returncode != 0:
-        lines = (result.stderr or result.stdout).strip().splitlines()
-        return Render(None, f"copier failed: {lines[-1] if lines else 'no output'}")
+        # Not copier's output: it can name the template's URL, credentials and all, and this
+        # report goes into public friction issues. The person can rerun copier to see why.
+        return Render(None, f"copier failed (exit {result.returncode})")
     return Render(dest)
 
 

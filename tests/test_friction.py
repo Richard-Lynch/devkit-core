@@ -78,7 +78,7 @@ def test_dry_run_prints_the_body_with_the_facts_and_writes_nothing(
         "## What happened\n\n`make update` stopped with a conflict.\n\n## Expected\n\nA clean"
     )
     assert "## Paths\n\n- `Makefile`\n- `notes.txt`\n" in out
-    assert "- repo: https://github.com/me/demo-proj.git\n" in out
+    assert "- repo: me/demo-proj\n" in out
     assert "- template: v2.0.0\n- stacks: python\n- kind: app\n" in out
     assert f"- dk: {__version__}\n" in out
     assert "Makefile\n  owner: owned (its header says managed by template-core)\n" in out
@@ -186,3 +186,43 @@ def test_gh_missing_or_failing_is_one_line(repo: Path, monkeypatch: pytest.Monke
     monkeypatch.setattr(friction.subprocess, "run", failing)
     with pytest.raises(DkError, match=r"^gh issue list -R: HTTP 404$"):
         friction.gh(repo, "issue", "list", "-R", "x")
+
+
+@pytest.mark.parametrize(
+    ("url", "shown"),
+    [
+        ("https://user:ghp_s3cr3t@github.com/me/demo-proj.git", "me/demo-proj"),
+        ("https://user:p@ss@s3cr3t@github.com/me/demo-proj.git", "me/demo-proj"),
+        ("https://github.com/me/demo-proj", "me/demo-proj"),
+        ("ssh://git@github.com/me/demo-proj.git", "me/demo-proj"),
+        ("git@github.com:me/demo-proj.git", "me/demo-proj"),
+        ("https://oauth2:glpat-s3cr3t@gitlab.example.com/me/demo-proj.git", "unknown"),
+        ("https://s3cr3t@evil.example/github.com/me/demo-proj.git", "unknown"),
+        ("https://github.com.evil.example/me/demo-proj.git", "unknown"),
+        ("git@github.com:me/demo-proj.git:s3cr3t", "unknown"),
+        ("https://github.com/me/demo proj/x", "unknown"),
+        ("/srv/git/demo-proj.git", "unknown"),
+    ],
+    ids=[
+        "token-in-https",
+        "at-in-password",
+        "plain-https",
+        "ssh-scheme",
+        "scp",
+        "not-github",
+        "github-in-path",
+        "github-prefix-host",
+        "scp-trailing",
+        "odd-path",
+        "local",
+    ],
+)
+def test_the_remote_is_only_its_slug_never_the_url(url: str, shown: str) -> None:
+    """The issue is public: nothing from origin's URL but owner/repo may reach it."""
+    assert friction.slug(url) == shown
+    assert "s3cr3t" not in friction.slug(url)
+
+
+def test_the_remote_comes_from_origin(repo: Path) -> None:
+    git(repo, "remote", "add", "origin", "https://user:p@ss@s3cr3t@github.com/me/demo-proj.git")
+    assert friction.remote(repo) == "me/demo-proj"
