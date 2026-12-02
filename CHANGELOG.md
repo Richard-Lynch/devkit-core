@@ -4,6 +4,16 @@ Releasing is merging a PR that bumps `[project].version` and adds its section he
 merge commit `v<version>` (git tags only; no PyPI).
 Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions: [SemVer](https://semver.org).
 
+## [0.5.1]
+
+### Security
+
+- `dk friction` wrote origin's URL verbatim into the issue body, filed on the public
+  template-core: a remote with embedded credentials (`https://user:token@github.com/...`) would
+  have leaked the token. It now writes only the `owner/repo` slug (`unknown` for a remote that is
+  not a GitHub URL). `dk template-why`'s "render skipped" reason, which the friction body
+  includes, strips any URL's `user:password@` from copier's error.
+
 ## [0.5.0]
 
 ### Added

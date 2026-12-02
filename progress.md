@@ -44,6 +44,8 @@ owner merges and tags, then template-core's `DEVKIT_CORE_REF` pin is bumped in a
 - [x] lifecycle-lead: `dk release tag` self-pins (two passes) and the major-bump rule for a
   deleted shipped path (`feat/release-self-pins`).
 
+## v0.5.0: released (e75c2d7). v0.5.1: `dk friction` reports origin as owner/repo only (security)
+
 ## Next
 
 - [ ] template-core#69: feature modules get `adapters/cli.py` (Typer sub-app) with the `cli`

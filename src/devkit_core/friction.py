@@ -27,7 +27,7 @@ import tempfile
 from dataclasses import dataclass
 from pathlib import Path
 
-from devkit_core import __version__, facts, template_why
+from devkit_core import __version__, facts, selfpins, template_why
 from devkit_core.facts import DkError
 
 TEMPLATE_CORE = "Richard-Lynch/template-core"
@@ -115,6 +115,11 @@ def parse(path: Path) -> Draft:
 
 
 def remote(root: Path) -> str:
+    """Origin as ``owner/repo``, never its URL.
+
+    A remote URL can carry credentials, and the issue is public. A remote that is not a GitHub URL
+    is ``unknown``.
+    """
     found = subprocess.run(
         ["git", "remote", "get-url", "origin"],
         cwd=root,
@@ -122,7 +127,10 @@ def remote(root: Path) -> str:
         text=True,
         check=False,
     )
-    return found.stdout.strip() if found.returncode == 0 else "none (no origin remote)"
+    if found.returncode != 0:
+        return "none (no origin remote)"
+    slug = selfpins.ORIGIN.search(found.stdout.strip())
+    return slug.group(1) if slug else "unknown"
 
 
 def body(root: Path, draft: Draft) -> str:

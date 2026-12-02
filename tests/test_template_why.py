@@ -188,3 +188,9 @@ def test_copier_is_given_the_answers_without_its_own_keys(project: Path) -> None
     known = template_why.facts.load(project)
     assert "_commit" not in template_why.data(known)
     assert '"package_name": "demo_proj"' in template_why.data(known)
+
+
+def test_a_failed_render_never_shows_credentials() -> None:
+    line = "fatal: unable to access 'https://user:ghp_s3cr3t@github.com/o/t.git/': 403"
+    assert template_why.redact(line) == "fatal: unable to access 'https://github.com/o/t.git/': 403"
+    assert template_why.redact("no url here") == "no url here"
