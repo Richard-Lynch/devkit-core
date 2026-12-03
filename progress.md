@@ -52,4 +52,5 @@ owner merges and tags, then template-core's `DEVKIT_CORE_REF` pin is bumped in a
   interface, mounted by discovery (template side; dk needs nothing).
 - [ ] template-core#70: a `cli` module kind for command-only modules.
 - [x] web-lead (#34): full-stack kinds, web halves, web-only repos, `module remove` of web halves (v0.6.0, `feat/web-module-kinds`).
-- [x] release-lead (#36, AC8): `dk stack add|remove` says the next steps (v0.6.1). PR #17 (smoke with db, parked with #37) becomes v0.6.2 if it ships.
+- [x] release-lead (#36, AC8): `dk stack add|remove` says the next steps (v0.6.1).
+- [x] adopt-lead (#37, template-core#80): `dk python smoke` runs db-stack apps on the checkout's database (v0.6.2, PR #17).

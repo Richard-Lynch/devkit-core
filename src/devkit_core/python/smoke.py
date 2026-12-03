@@ -3,6 +3,9 @@
 Needs a docker CLI and daemon. Probes run inside the container (`docker exec`), so no port is
 published, and it works from the devcontainer (which talks to the host's daemon) exactly as from a
 host. The MCP probe runs when the app serves MCP (`interfaces` in the answers; MCP when unset).
+An app with the db stack opens its database at startup, so its container joins this checkout's
+compose network (`<CHECKOUT_ID>_default`, where the `db` service is) with the devcontainer's
+DATABASE_URL; without the db stack it runs alone, as before.
 """
 
 import json
@@ -14,7 +17,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Final
 
-from devkit_core.facts import DkError, Layout
+from devkit_core.facts import DkError, Facts, Layout
 
 # Images a checkout builds outside the devcontainer CLI carry this label, valued with the
 # checkout's path, so `make clean` (tools/dev.py) finds them.
@@ -100,6 +103,26 @@ def image(layout: Layout) -> str:
     return f"{layout.facts.project_name}:smoke-{checkout}"
 
 
+def database(facts: Facts) -> list[str]:
+    """`docker run` arguments that give the container this checkout's database (db stack only).
+
+    Raises:
+        SmokeError: the db stack is on but this is not a devcontainer (no CHECKOUT_ID or
+            DATABASE_URL to join).
+    """
+    if "db" not in facts.stacks:
+        return []
+    env = os.environ  # ruff: ignore[banned-api] the devcontainer's compose project and database
+    checkout, url = env.get("CHECKOUT_ID"), env.get("DATABASE_URL")
+    if not checkout or not url:
+        msg = (
+            "the app has the db stack, so its image needs this checkout's database: run "
+            "`make smoke` (CHECKOUT_ID and DATABASE_URL come from the devcontainer)"
+        )
+        raise SmokeError(msg)
+    return ["--network", f"{checkout}_default", "--env", f"DATABASE_URL={url}"]
+
+
 def initialize(docker: Docker, container: str) -> object:
     """One MCP initialize inside the container: the reply, decoded.
 
@@ -153,8 +176,9 @@ def main(layout: Layout, docker: Docker | None = None) -> int:
     run = docker or docker_in(layout.stack)
     tag = image(layout)
     label = f"{CHECKOUT_LABEL}={facts.root}"
+    joins = database(facts)  # before the build: a missing database fails fast
     run("build", "--target", "prod", "--label", label, "--tag", tag, ".")
-    container = run("run", "--detach", tag)
+    container = run("run", "--detach", *joins, tag)
     try:
         wait_until_healthy(run, container)
         print("healthz: healthy")
