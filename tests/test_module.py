@@ -317,11 +317,12 @@ def test_a_core_only_repo_cannot_add_a_module(
 ) -> None:
     (repo / ".copier-answers.yml").write_text("project_name: infra\nstacks: [db]\n")
     assert main(["module", "new", "notes", "--root", str(repo)]) == 1
-    assert "has no package_name: this command works on the python stack" in capsys.readouterr().err
+    assert "no module kind 'feature'; this repo's kinds: none" in capsys.readouterr().err
 
 
 def feature(app: Path) -> Kind:
-    return module.resolve(Layout(facts.load(app)), "feature", None)
+    (found,) = module.resolve(Layout(facts.load(app)), "feature", None)
+    return found
 
 
 def with_stacks(app: Path, *stacks: str) -> None:
@@ -416,18 +417,179 @@ def test_a_kinds_own_validators_say_what_it_needs(
             ),
         ),
         (["--stack", "db"], "no module kind 'db/feature'; this repo's kinds:"),
-        ([], "kind 'feature' is in python and web: pass STACK= (one stack at a time, for now)"),
-        (["--stack", "web"], "web/feature: dk renders python module kinds only, so far"),
     ],
-    ids=["unknown", "not-in-that-stack", "ambiguous", "not-python"],
+    ids=["unknown", "not-in-that-stack"],
 )
-def test_the_kind_must_be_one_python_kind(
-    app: Path, capsys: pytest.CaptureFixture[str], argv: list[str], message: str
+def test_the_kind_must_exist(
+    web: Path, capsys: pytest.CaptureFixture[str], argv: list[str], message: str
 ) -> None:
+    assert main(["module", "new", "notes", *argv, "--root", str(web)]) == 1
+    assert message in capsys.readouterr().err
+    assert status(web) == ""
+
+
+# --- full-stack modules: a kind in python and web --------------------------------------------
+
+# Shaped like template-core's web/scaffold/feature: its own snake_case validator, PascalCase made
+# from NAME, a module under src/modules/<name>/, no MODULE.md.
+WEB_KIND = {
+    "copier.yml": """\
+# summary: the module's web half: a page over its API
+_templates_suffix: .tmpl
+name:
+  type: str
+  validator: "{% if not (name | regex_search('^[a-z][a-z0-9_]*$')) %}snake_case only{% endif %}"
+description:
+  type: str
+  default: "{{ name }} page."
+""",
+    "src/modules/{{ name }}/index.ts.tmpl": 'export const description = "{{ description }}";\n',
+}
+WEB_HALF = "web/src/modules/notes/index.ts"
+PY_HALF = f"python/src/{PACKAGE}/modules/notes/module.py"
+
+
+@pytest.fixture
+def web(app: Path) -> Path:
+    """The app with a web stack whose feature kind sits beside python's."""
     with_stacks(app, "python", "web")
-    write(app / "web" / "scaffold" / "feature" / "copier.yml", "name:\n  type: str\n")
+    for rel, text in WEB_KIND.items():
+        write(app / "web" / "scaffold" / "feature" / rel, text)
     git(app, "add", "-A")
     git(app, "commit", "--quiet", "-m", "web")
-    assert main(["module", "new", "notes", *argv, "--root", str(app)]) == 1
-    assert message in capsys.readouterr().err
-    assert status(app) == ""
+    return app
+
+
+def test_a_full_stack_kind_renders_every_stacks_half(
+    web: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    code = main(["module", "new", "notes", "--description", "Notes.", "--root", str(web)])
+    assert code == 0, capsys.readouterr()
+    assert (web / PY_HALF).is_file()
+    assert (web / WEB_HALF).read_text() == 'export const description = "Notes.";\n'
+    assert not (web / "web/src/modules/notes/MODULE.md").exists()  # the module's is python's
+    out = capsys.readouterr().out
+    assert out.index("python/src") < out.index("web/src/modules/notes")  # python first
+    assert "module notes: added and registered" in out
+
+
+@pytest.mark.parametrize(
+    ("stack", "half", "other"), [("web", WEB_HALF, PY_HALF), ("python", PY_HALF, WEB_HALF)]
+)
+def test_stack_limits_it_to_one_half(web: Path, stack: str, half: str, other: str) -> None:
+    assert main(["module", "new", "notes", "--stack", stack, "--root", str(web)]) == 0
+    assert (web / half).is_file()
+    assert not (web / other).exists()
+
+
+def test_a_refusal_from_either_half_writes_nothing(
+    web: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Every kind renders into scratch first: web's validator refuses, so python writes nothing."""
+    config = web / "web/scaffold/feature/copier.yml"
+    config.write_text(config.read_text().replace("snake_case only", "web refuses"))
+    config.write_text(config.read_text().replace("^[a-z][a-z0-9_]*$", "^zzz$"))
+    git(web, "commit", "--quiet", "-am", "a strict web kind")
+    assert main(["module", "new", "notes", "--root", str(web)]) == 1
+    assert capsys.readouterr().err == "dk: name: web refuses\n"
+    assert status(web) == ""
+
+
+def test_an_existing_web_half_refuses_the_module(
+    web: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    write(web / "web/src/modules/notes/old.ts", "")
+    git(web, "add", "-A")
+    git(web, "commit", "--quiet", "-m", "an old web module")
+    assert main(["module", "new", "notes", "--root", str(web)]) == 1
+    assert "module 'notes' already exists (web/src/modules/notes)" in capsys.readouterr().err
+    assert status(web) == ""
+
+
+def test_a_rendered_file_never_overwrites_one(
+    web: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    write(web / "web/scaffold/feature/src/shared.ts.tmpl", "")
+    write(web / "web/src/shared.ts", "// the project's\n")
+    git(web, "add", "-A")
+    git(web, "commit", "--quiet", "-m", "a kind that also writes a shared file")
+    assert main(["module", "new", "notes", "--root", str(web)]) == 1
+    assert "module 'notes' would overwrite web/src/shared.ts" in capsys.readouterr().err
+    assert status(web) == ""
+
+
+def test_the_web_half_is_formatted_by_its_prettier(
+    web: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    formatted: list[tuple[str, str]] = []
+    monkeypatch.setattr(
+        module, "prettier", lambda _layout, stack, name: formatted.append((stack, name))
+    )
+    assert main(["module", "new", "notes", "--root", str(web)]) == 0
+    assert formatted == [("web", "notes")]
+
+
+def test_prettier_runs_only_when_the_stack_has_it(
+    web: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    ran: list[list[str]] = []
+
+    def run(argv: list[str], **_: object) -> subprocess.CompletedProcess[str]:
+        ran.append(argv)
+        return subprocess.CompletedProcess(argv, 0)
+
+    monkeypatch.setattr(module.subprocess, "run", run)
+    layout = Layout(facts.load(web))
+    module.prettier(layout, "web", "notes")
+    assert ran == []  # not installed: `make setup` has not run pnpm yet
+    write(web / "web/node_modules/.bin/prettier", "")
+    module.prettier(layout, "web", "notes")
+    assert ran == [
+        ["pnpm", "--dir", "web", "exec", "prettier", "--write", "--log-level", "warn",
+         "src/modules/notes"],
+    ]  # fmt: skip
+
+
+def test_a_web_only_repo_adds_its_half(repo: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    """No python stack: no package_name, no registry; the web kind needs neither."""
+    (repo / ".copier-answers.yml").write_text("project_name: site\nkind: app\nstacks:\n- web\n")
+    for rel, text in WEB_KIND.items():
+        write(repo / "web" / "scaffold" / "feature" / rel, text)
+    code = main(["module", "new", "notes", "--root", str(repo)])
+    assert code == 0, capsys.readouterr()
+    assert (repo / WEB_HALF).is_file()
+    assert capsys.readouterr().out.endswith(
+        "module notes: added; replace its placeholder, then `make check`\n"
+    )
+
+
+def test_kinds_lists_the_web_kind(web: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    assert main(["module", "kinds", "--root", str(web)]) == 0
+    assert (
+        "web/feature         the module's web half: a page over its API\n"
+        in capsys.readouterr().out
+    )
+
+
+def test_remove_deletes_every_stacks_half(web: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    assert main(["module", "new", "notes", "--root", str(web)]) == 0
+    main(["module", "remove", "notes", "--root", str(web)])  # REPO.md's index: not this test's
+    assert not (web / "web/src/modules/notes").exists()
+    assert not (web / PY_HALF).exists()
+    assert "  web/src/modules/notes\n" in capsys.readouterr().out
+
+
+def test_remove_keep_code_keeps_the_web_half(web: Path) -> None:
+    assert main(["module", "new", "notes", "--root", str(web)]) == 0
+    main(["module", "remove", "notes", "--keep-code", "--root", str(web)])
+    assert (web / WEB_HALF).is_file()
+
+
+def test_remove_in_a_web_only_repo(repo: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    (repo / ".copier-answers.yml").write_text("project_name: site\nkind: app\nstacks:\n- web\n")
+    write(repo / WEB_HALF, "")
+    main(["module", "remove", "notes", "--root", str(repo)])
+    assert not (repo / "web/src/modules/notes").exists()
+    main(["module", "remove", "notes", "--root", str(repo)])  # idempotent
+    assert "module notes: already removed (nothing to do)" in capsys.readouterr().out
+    assert main(["module", "remove", "No-Thing", "--root", str(repo)]) == 1
