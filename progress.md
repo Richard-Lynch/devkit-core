@@ -51,3 +51,4 @@ owner merges and tags, then template-core's `DEVKIT_CORE_REF` pin is bumped in a
 - [ ] template-core#69: feature modules get `adapters/cli.py` (Typer sub-app) with the `cli`
   interface, mounted by discovery (template side; dk needs nothing).
 - [ ] template-core#70: a `cli` module kind for command-only modules.
+- [x] web-lead (#34): full-stack kinds, web halves, web-only repos, `module remove` of web halves (v0.6.0, `feat/web-module-kinds`).

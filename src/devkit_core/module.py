@@ -9,13 +9,20 @@ so dk keeps no table of kinds. A kind's copier.yml summarises itself in a `# sum
 dk adds only what copier cannot: the module's two lines in registry.py at its `module:` markers
 when the kind renders a `module.py` (an integration serves no interface: features use it through
 `depends_on`), the MODULE.md `scaffold: <stack>/<kind>@<template version>` provenance, then Ruff,
-so the result passes `make check` as generated. It checks everything it can before writing anything.
+so the result passes `make check` as generated.
 
-`remove` undoes it, and is idempotent: it deletes the module's code and tests (unless
-`--keep-code`), drops the module's import and `build_NAME(),` call from registry.py, then rewrites
-REPO.md's index. Whatever is already gone is skipped, so it also finishes a removal copier started
-(the template turning its example off deletes `hello/` but leaves the registry, which is the
-project's).
+A kind in more than one stack is a full-stack module: without STACK= every stack's kind renders,
+python first (STACK= limits it to one). A non-python half (web) renders into `<stack>/`, is found
+by its app without registration (`import.meta.glob`), has no MODULE.md (the module's is python's),
+and is formatted with the stack's own prettier when installed. A repo without the python stack
+(no package) adds its other halves alone. Every kind renders into a scratch directory first, so a
+refusal from any of them (a validator, an existing file) writes nothing anywhere.
+
+`remove` undoes it, and is idempotent: it deletes the module's code and tests and every other
+stack's `<stack>/src/modules/<name>/` (none of them with `--keep-code`), drops the module's import
+and `build_NAME(),` call from registry.py, then rewrites REPO.md's index. Whatever is already
+gone is skipped, so it also finishes a removal copier started (the template turning its example
+off deletes `hello/` but leaves the registry, which is the project's).
 """
 
 import ast
@@ -23,6 +30,7 @@ import json
 import re
 import shutil
 import subprocess
+import tempfile
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -43,7 +51,7 @@ ANSWERS_FILE = ".copier-answers.module.yml"
 NAME = re.compile(r"^[a-z][a-z0-9_]*$")  # MODULE.md's name pattern: never a path
 DEFAULT_KIND = "feature"
 SUMMARY = re.compile(r"^# summary: (.+)$", re.MULTILINE)
-# The stack whose modules dk can register (registry.py, Ruff); another stack's kinds are listed.
+# The stack whose modules dk registers (registry.py), records (MODULE.md) and formats (Ruff).
 PYTHON = "python"
 
 
@@ -69,7 +77,7 @@ class Options:
     """What `make module` asks for besides NAME and DESCRIPTION."""
 
     kind: str = DEFAULT_KIND
-    stack: str | None = None  # None: the one stack that has the kind
+    stack: str | None = None  # None: every stack that has the kind (a full-stack module)
     db: bool = False
     worker: bool = False
 
@@ -90,11 +98,11 @@ def kinds(layout: Layout) -> list[Kind]:
     return found
 
 
-def resolve(layout: Layout, kind: str, stack: str | None) -> Kind:
-    """The one kind ``make module KIND= STACK=`` names.
+def resolve(layout: Layout, kind: str, stack: str | None) -> list[Kind]:
+    """The kinds ``make module KIND= STACK=`` names: one per stack that has it, python first.
 
     Raises:
-        ModuleError: no such kind, more than one (pass STACK=), or not a python kind.
+        ModuleError: no stack (or not STACK) has the kind.
     """
     every = kinds(layout)
     matches = [k for k in every if k.name == kind and stack in {None, k.stack}]
@@ -103,15 +111,63 @@ def resolve(layout: Layout, kind: str, stack: str | None) -> Kind:
         have = ", ".join(map(str, every)) or "none (no <stack>/scaffold/<kind>/copier.yml)"
         msg = f"no module kind {where!r}; this repo's kinds: {have}"
         raise ModuleError(msg)
-    if len(matches) > 1:
-        stacks = " and ".join(k.stack for k in matches)
-        msg = f"kind {kind!r} is in {stacks}: pass STACK= (one stack at a time, for now)"
-        raise ModuleError(msg)
-    (found,) = matches
-    if found.stack != PYTHON:
-        msg = f"{found}: dk renders python module kinds only, so far"
-        raise ModuleError(msg)
-    return found
+    return sorted(matches, key=lambda k: (k.stack != PYTHON, k.stack))
+
+
+def home(layout: Layout, kind: Kind) -> Path:
+    """Where a kind renders: the python project, or the other stack's directory."""
+    return layout.stack if kind.stack == PYTHON else layout.facts.root / kind.stack
+
+
+def web_module(layout: Layout, stack: str, name: str) -> Path:
+    """A non-python stack's half of module ``name``."""
+    return layout.facts.root / stack / "src" / "modules" / name
+
+
+def render(
+    layout: Layout, kind: Kind, name: str, description: str, flags: dict[str, bool], dst: Path
+) -> None:
+    """Render ``kind`` into ``dst``; its validators reject a bad request before writing.
+
+    Raises:
+        ModuleError: copier failed; the message is its one line saying why.
+    """
+    facts = layout.facts
+    data = {"name": name, "stacks": json.dumps(list(facts.stacks)), "kind": facts.kind}
+    if facts.package_name:  # a repo without the python stack has none; other kinds need none
+        data["package_name"] = facts.package_name
+    if description:
+        data["description"] = description
+    data.update({flag: "true" for flag, on in flags.items() if on})
+    interfaces = facts.answers.get("interfaces")
+    if isinstance(interfaces, list):  # the app's, so a rest-only app gets no MCP adapter
+        data["interfaces"] = json.dumps([str(item) for item in interfaces])
+    args = [arg for key, value in data.items() for arg in ("--data", f"{key}={value}")]
+    args += ["--answers-file", ANSWERS_FILE]
+    argv = ["copier", "copy", "--defaults", "--quiet", *args]
+    try:
+        result = subprocess.run(
+            [*argv, str(kind.path), str(dst)], capture_output=True, text=True, check=False
+        )
+    except FileNotFoundError:
+        msg = "copier is not on PATH (the devcontainer has it; run this through `make`)"
+        raise ModuleError(msg) from None
+    if result.returncode != 0:
+        lines = (result.stderr.strip() or result.stdout.strip()).splitlines()
+        last = lines[-1] if lines else "copier failed"
+        invalid = INVALID.search(last)
+        raise ModuleError(f"{invalid['question']}: {invalid['why']}" if invalid else last)
+
+
+def prettier(layout: Layout, stack: str, name: str) -> None:
+    """Format a non-python half with its stack's own prettier, when installed (long names)."""
+    if (layout.facts.root / stack / "node_modules" / ".bin" / "prettier").is_file():
+        target = f"src/modules/{name}"
+        subprocess.run(
+            ["pnpm", "--dir", stack, "exec", "prettier", "--write", "--log-level", "warn", target],
+            cwd=layout.facts.root,
+            check=True,
+        )
 
 
 def provenance(layout: Layout, kind: Kind) -> str:
@@ -250,42 +306,8 @@ class Scaffold:
         return changed
 
     def copier(self, kind: Kind, name: str, description: str, flags: dict[str, bool]) -> None:
-        """Render the module; the kind's validators reject a bad request before writing.
-
-        Raises:
-            ModuleError: copier failed; the message is its one line saying why.
-        """
-        facts = self.layout.facts
-        data = {
-            "name": name,
-            "package_name": self.package,
-            "stacks": json.dumps(list(facts.stacks)),
-            "kind": facts.kind,
-        }
-        if description:
-            data["description"] = description
-        data.update({flag: "true" for flag, on in flags.items() if on})
-        interfaces = facts.answers.get("interfaces")
-        if isinstance(interfaces, list):  # the app's, so a rest-only app gets no MCP adapter
-            data["interfaces"] = json.dumps([str(item) for item in interfaces])
-        args = [arg for key, value in data.items() for arg in ("--data", f"{key}={value}")]
-        args += ["--answers-file", ANSWERS_FILE]
-        argv = ["copier", "copy", "--defaults", "--quiet", *args]
-        try:
-            result = subprocess.run(
-                [*argv, str(kind.path), str(self.layout.stack)],
-                capture_output=True,
-                text=True,
-                check=False,
-            )
-        except FileNotFoundError:
-            msg = "copier is not on PATH (the devcontainer has it; run this through `make`)"
-            raise ModuleError(msg) from None
-        if result.returncode != 0:
-            lines = (result.stderr.strip() or result.stdout.strip()).splitlines()
-            last = lines[-1] if lines else "copier failed"
-            invalid = INVALID.search(last)
-            raise ModuleError(f"{invalid['question']}: {invalid['why']}" if invalid else last)
+        """Render a python kind straight into the python project (``render``)."""
+        render(self.layout, kind, name, description, flags, self.layout.stack)
 
     def record(self, name: str, kind: Kind) -> None:
         """Write the kind and template version into the module's MODULE.md (when it has one)."""
@@ -303,31 +325,19 @@ class Scaffold:
         for args in (["check", "--fix", "--select", "I"], ["format"]):
             subprocess.run([*uv, *args, "--quiet", *names], check=True)
 
-    def add(self, name: str, description: str, options: Options | None = None) -> list[Path]:
-        """Add module ``name`` of the kind ``options`` names; returns what was written.
-
-        Raises:
-            ModuleError: the module exists, the kind is unknown or ambiguous, or the registry is
-                not as expected.
-        """
-        if not name:
-            msg = 'NAME is required: make module NAME=notes [KIND=feature] [DESCRIPTION="..."]'
-            raise ModuleError(msg)
-        existing = [path for path in self.destinations(name) if path.exists()]
-        if existing:
-            msg = f"module {name!r} already exists ({self.layout.rel(existing[0])})"
-            raise ModuleError(msg)
-        options = options or Options()
-        found = resolve(self.layout, options.kind, options.stack)
-        registry = self.registered(name)  # before writing anything: a bad marker changes nothing
-        self.copier(found, name, description, {"db": options.db, "worker": options.worker})
-        self.record(name, found)
+    def finish(self, name: str, kind: Kind, registry: str) -> list[Path]:
+        """After the render: record the kind, register a module that serves interfaces, Ruff."""
+        self.record(name, kind)
         written = [path for path in self.destinations(name) if path.exists()]
-        if (self.layout.modules / name / "module.py").is_file():  # it serves an interface
+        if (self.layout.modules / name / "module.py").is_file():
             self.registry.write_text(registry)
             written.append(self.registry)
         self.ruff(written)
         return written
+
+    def add(self, name: str, description: str, options: Options | None = None) -> list[Path]:
+        """Add module ``name`` (``add``)."""
+        return add(self.layout, name, description, options)
 
 
 def imported(node: ast.stmt) -> dict[str, str]:
@@ -339,8 +349,74 @@ def imported(node: ast.stmt) -> dict[str, str]:
     return {}
 
 
+def stage(
+    layout: Layout, found: list[Kind], name: str, description: str, flags: dict[str, bool]
+) -> None:
+    """Render every kind into scratch, then copy them in: a refusal from any writes nothing.
+
+    Raises:
+        ModuleError: a kind refused the request, or a rendered file exists already.
+    """
+    with tempfile.TemporaryDirectory() as tmp:
+        renders = [(k, Path(tmp) / k.stack) for k in found]
+        for kind, out in renders:  # every kind's validators, before anything is written
+            render(layout, kind, name, description, flags, out)
+            out.mkdir(exist_ok=True)  # a kind that renders nothing leaves no directory
+        for kind, out in renders:
+            for path in out.rglob("*"):
+                target = home(layout, kind) / path.relative_to(out)
+                if path.is_file() and target.exists():
+                    msg = f"module {name!r} would overwrite {layout.rel(target)}"
+                    raise ModuleError(msg)
+        for kind, out in renders:
+            shutil.copytree(out, home(layout, kind), dirs_exist_ok=True)
+
+
+def add(layout: Layout, name: str, description: str, options: Options | None = None) -> list[Path]:
+    """Add module ``name``: each stack's half of the kind ``options`` names; what was written.
+
+    Raises:
+        ModuleError: the module exists, the kind is unknown, a kind refuses the request, or the
+            registry is not as expected; nothing is written then.
+    """
+    if not name:
+        msg = 'NAME is required: make module NAME=notes [KIND=feature] [DESCRIPTION="..."]'
+        raise ModuleError(msg)
+    options = options or Options()
+    found = resolve(layout, options.kind, options.stack)
+    python = next((k for k in found if k.stack == PYTHON), None)
+    scaffold = Scaffold(layout) if python else None
+    others = [k.stack for k in found if k.stack != PYTHON]
+    existing = [
+        *(scaffold.destinations(name) if scaffold else []),
+        *(web_module(layout, stack, name) for stack in others),
+    ]
+    if taken := [path for path in existing if path.exists()]:
+        msg = f"module {name!r} already exists ({layout.rel(taken[0])})"
+        raise ModuleError(msg)
+    registry = scaffold.registered(name) if scaffold else ""  # a bad marker writes nothing
+    stage(layout, found, name, description, {"db": options.db, "worker": options.worker})
+    written = scaffold.finish(name, python, registry) if scaffold and python else []
+    for stack in others:
+        prettier(layout, stack, name)
+        written.append(web_module(layout, stack, name))
+    return written
+
+
 def remove(layout: Layout, name: str, *, keep_code: bool) -> int:
-    changed = Scaffold(layout).remove(name, keep_code=keep_code)
+    facts = layout.facts
+    if facts.package_name and (layout.name == "flat" or PYTHON in facts.stacks):
+        changed = Scaffold(layout).remove(name, keep_code=keep_code)
+    elif not NAME.fullmatch(name):
+        msg = "NAME must be a module name (snake_case), e.g. make module-remove NAME=notes"
+        raise ModuleError(msg)
+    else:
+        changed = []
+    others = [] if keep_code else [s for s in facts.stacks if s != PYTHON]
+    for stack in others:
+        if (half := web_module(layout, stack, name)).exists():
+            shutil.rmtree(half)
+            changed.append(half)
     for path in changed:
         print(f"  {layout.rel(path)}")
     done = "removed" if changed else "already removed (nothing to do)"
@@ -349,11 +425,11 @@ def remove(layout: Layout, name: str, *, keep_code: bool) -> int:
 
 
 def main(layout: Layout, name: str, description: str, options: Options) -> int:
-    scaffold = Scaffold(layout)
-    written = scaffold.add(name, description, options)
+    written = add(layout, name, description, options)
     for path in written:
         print(f"  {layout.rel(path)}")
-    done = "added and registered" if scaffold.registry in written else "added"
+    registered = any(path.name == "registry.py" for path in written)
+    done = "added and registered" if registered else "added"
     print(f"module {name}: {done}; replace its placeholder, then `make check`")
     return 0
 

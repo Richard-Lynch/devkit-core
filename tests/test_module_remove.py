@@ -258,6 +258,5 @@ def test_other_import_forms_are_removed_too(repo: Path, package: Path) -> None:
 
 def test_a_core_only_repo_has_no_modules(repo: Path, capsys: pytest.CaptureFixture[str]) -> None:
     (repo / ".copier-answers.yml").write_text("project_name: infra\nstacks: [db]\n")
-    code, out = remove(repo, capsys, "hello")
-    assert code == 1
-    assert "has no package_name: this command works on the python stack" in out
+    out = remove(repo, capsys, "hello")[1]
+    assert "module hello: already removed (nothing to do)" in out

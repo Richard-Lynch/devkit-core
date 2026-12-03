@@ -4,6 +4,28 @@ Releasing is merging a PR that bumps `[project].version` and adds its section he
 merge commit `v<version>` (git tags only; no PyPI).
 Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions: [SemVer](https://semver.org).
 
+## [0.6.0]
+
+### Added
+
+- Full-stack module kinds (template-core#34, web): a kind in more than one stack (`python/` and
+  `web/scaffold/feature/`) renders every stack's half without `--stack`, python first; `--stack S`
+  limits it to one. A non-python half renders into `<stack>/` with the same `--data` (no
+  `package_name` when the repo has none), gets no registry lines, no Ruff and no MODULE.md, and is
+  formatted with `pnpm --dir <stack> exec prettier --write src/modules/<name>` when the stack has
+  prettier installed. Its destination is `<stack>/src/modules/<name>/`, which must not exist.
+- A repo without the python stack (web only) can `dk module new` its other stacks' kinds.
+- `dk module remove NAME` also deletes every other stack's `<stack>/src/modules/<name>/` (not with
+  `--keep-code`); still idempotent, and a repo without python removes only those.
+
+### Changed
+
+- Every kind of a module renders into a scratch directory first and is copied in only when all
+  of them succeeded: a refusal from any half's validators, or a rendered file that already
+  exists (`module 'x' would overwrite <path>`), writes nothing anywhere.
+- A kind outside python is no longer refused (`dk renders python module kinds only`), and a kind
+  in two stacks no longer asks for STACK=.
+
 ## [0.5.1]
 
 ### Security
