@@ -1,4 +1,4 @@
-# managed by template-python-app: weekly check that this repo is not behind the template (AU5)
+# managed by template-core: weekly check that this repo is not behind the template (AU5)
 name: drift
 on:
   schedule:
@@ -8,8 +8,12 @@ permissions:
   contents: read
 jobs:
   template:
+<<<<<<< before updating
     # v2 as of today, pinned exactly (one-off, by hand): v3 needs template-core v2's `tools/dev.py env`; devkit-core moves to template-core v2 after v2.0.0 (OD-10, template-core#41 F3)
     uses: Richard-Lynch/workflows-python/.github/workflows/drift.yml@6c9765cb08417ce580c71f2d9739192685866827
+=======
+    uses: Richard-Lynch/workflows-python/.github/workflows/drift.yml@v3.2.0
+>>>>>>> after updating
     permissions:
       contents: read
       packages: read

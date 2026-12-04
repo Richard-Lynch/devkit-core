@@ -1,4 +1,4 @@
-# managed by template-python-app (RULE-0079)
+# managed by template-core (RULE-0079)
 failure-threshold: info
 ignored:
   # Debian package versions change under a fixed release weekly, so exact apt pins break builds; the

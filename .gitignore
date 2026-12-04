@@ -1,20 +1,13 @@
-# managed by template-python-app
-.venv/
-__pycache__/
-*.py[cod]
-.ruff_cache/
-.pytest_cache/
-.hypothesis/
-.coverage
-.coverage.*
-htmlcov/
-dist/
-build/
-site/
-*.egg-info/
+# managed by template-core (each stack ignores its own build output in <stack>/.gitignore)
 .env
 *.rej
 *.orig
+.DS_Store
 .claude/settings.local.json
+# local-only directories: only their PURPOSE.md is committed
+/logs/*
+!/logs/PURPOSE.md
+/data/*
+!/data/PURPOSE.md
 
 # --- project-specific ---
