@@ -4,6 +4,16 @@ Releasing is merging a PR that bumps `[project].version` and adds its section he
 merge commit `v<version>` (git tags only; no PyPI).
 Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions: [SemVer](https://semver.org).
 
+## [0.6.2]
+
+### Fixed
+
+- `dk python smoke` gives an app with the db stack its database: the prod container runs on this
+  checkout's compose network (`<CHECKOUT_ID>_default`, the `db` service's) with the devcontainer's
+  `DATABASE_URL`, so an app that opens its pool at startup gets healthy (template-core#80). Without
+  CHECKOUT_ID or DATABASE_URL (not run through `make smoke`) it refuses before building. No change
+  without the db stack.
+
 ## [0.6.1]
 
 ### Changed

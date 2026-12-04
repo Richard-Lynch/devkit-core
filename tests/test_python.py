@@ -192,6 +192,51 @@ def test_smoke_builds_probes_and_removes(
     assert capsys.readouterr().out == "healthz: healthy\nmcp: {'name': 'demo'}\n"
 
 
+def with_db(layout: Layout) -> Layout:
+    root = layout.facts.root
+    answers = root / ".copier-answers.yml"
+    answers.write_text(
+        answers.read_text().replace("stacks:\n- python\n", "stacks:\n- python\n- db\n")
+    )
+    return Layout(facts.load(root))
+
+
+def test_smoke_runs_a_db_app_on_the_checkouts_database(
+    layout: Layout, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("CHECKOUT_ID", "demo-abc")
+    monkeypatch.setenv("DATABASE_URL", "postgresql://app:app@db:5432/app")
+    docker = FakeDocker(["healthy"], MCP_REPLY)
+    assert smoke.main(with_db(layout), docker) == 0
+    assert docker.calls[1] == (
+        "run", "--detach", "--network", "demo-abc_default",
+        "--env", "DATABASE_URL=postgresql://app:app@db:5432/app", "demo-proj:smoke-demo-abc",
+    )  # fmt: skip
+
+
+def test_smoke_runs_an_app_without_db_alone(
+    layout: Layout, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("CHECKOUT_ID", "demo-abc")
+    monkeypatch.setenv("DATABASE_URL", "postgresql://app:app@db:5432/app")
+    docker = FakeDocker(["healthy"], MCP_REPLY)
+    assert smoke.main(layout, docker) == 0
+    assert docker.calls[1] == ("run", "--detach", "demo-proj:smoke-demo-abc")
+
+
+@pytest.mark.parametrize("missing", ["CHECKOUT_ID", "DATABASE_URL"])
+def test_smoke_of_a_db_app_needs_the_devcontainer(
+    layout: Layout, monkeypatch: pytest.MonkeyPatch, missing: str
+) -> None:
+    monkeypatch.setenv("CHECKOUT_ID", "demo-abc")
+    monkeypatch.setenv("DATABASE_URL", "postgresql://app:app@db:5432/app")
+    monkeypatch.delenv(missing)
+    docker = FakeDocker([], {})
+    with pytest.raises(SmokeError, match=r"needs this checkout's database: run `make smoke`"):
+        smoke.main(with_db(layout), docker)
+    assert docker.calls == []  # nothing built
+
+
 def test_smoke_skips_mcp_when_the_app_does_not_serve_it(layout: Layout, put: Writer) -> None:
     text = (layout.facts.root / ".copier-answers.yml").read_text()
     put(".copier-answers.yml", text + "interfaces:\n- rest\n")
