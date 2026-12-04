@@ -1,8 +1,0 @@
-# managed by template-python-app
-# The dev image is toolchain only; the source is bind-mounted. The prod image copies src/ explicitly.
-*
-!.python-version
-!pyproject.toml
-!uv.lock
-!README.md
-!src/

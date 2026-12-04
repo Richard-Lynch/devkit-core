@@ -1,6 +1,6 @@
-# managed by template-python-app
-# zizmor policy: third-party actions are hash-pinned; our own reusable workflows are called by their
-# moving major tag on purpose (Richard-Lynch/workflows-python@v1 picks up compatible fixes instantly, AU2).
+# managed by template-core
+# zizmor policy: third-party actions are hash-pinned; our own reusable workflows are called by an
+# exact tag (Richard-Lynch/workflows-python@vX.Y.Z), which Renovate bumps (OD-6).
 rules:
   unpinned-uses:
     config:

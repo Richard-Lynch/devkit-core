@@ -54,3 +54,7 @@ owner merges and tags, then template-core's `DEVKIT_CORE_REF` pin is bumped in a
 - [x] web-lead (#34): full-stack kinds, web halves, web-only repos, `module remove` of web halves (v0.6.0, `feat/web-module-kinds`).
 - [x] release-lead (#36, AC8): `dk stack add|remove` says the next steps (v0.6.1).
 - [x] adopt-lead (#37, template-core#80): `dk python smoke` runs db-stack apps on the checkout's database (v0.6.2, PR #17).
+- [x] F3 (template-core#41): devkit-core onto template-core v2.0.2 (PR #20, replaces Renovate's #19); the
+  package moves to python/, so consumers install with `#subdirectory=python` from v0.7.0 (template-core
+  v2.0.3). The library kind's PyPI release.yml is removed locally until the `tool` kind
+  (template-core#68); `make api-check` checks the whole package until v3 narrows it to `devkit_core.cli`.

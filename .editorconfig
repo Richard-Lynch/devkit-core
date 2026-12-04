@@ -1,4 +1,4 @@
-# managed by template-python-app
+# managed by template-core
 root = true
 
 [*]
@@ -12,5 +12,5 @@ indent_size = 4
 [*.{yml,yaml,json,json5,toml,md}]
 indent_size = 2
 
-[Makefile]
+[{Makefile,*.mk}]
 indent_style = tab

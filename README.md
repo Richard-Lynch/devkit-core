@@ -20,14 +20,15 @@ the same tested behaviour and takes fixes through one Renovate bump.
 ## Install
 
 Pin a commit SHA with the version as a comment: a SHA is fully cached, while a tag re-resolves the
-remote on every run.
+remote on every run. The package lives in `python/` (template-core v2's layout), so the URL names
+that subdirectory; releases up to v0.6.x had it at the root, without the fragment.
 
 ```bash
 # in a dev image (template-core's Dockerfile does this, Renovate-annotated)
-uv tool install git+https://github.com/Richard-Lynch/devkit-core@<sha>  # vX.Y.Z
+uv tool install "git+https://github.com/Richard-Lynch/devkit-core@<sha>#subdirectory=python"  # vX.Y.Z
 
 # on the host, for what must not run in the container (an admin gh token for `repo apply`)
-uvx --from git+https://github.com/Richard-Lynch/devkit-core@<sha> --python 3.14 dk repo apply
+uvx --from "git+https://github.com/Richard-Lynch/devkit-core@<sha>#subdirectory=python" --python 3.14 dk repo apply
 ```
 
 ## Commands
@@ -126,13 +127,13 @@ every directory with its PURPOSE.md `purpose`, every module with its summary and
   typer, httpx2 and polars; dk must have zero runtime dependencies, so the CLI is stdlib
   `argparse`.
 - **Release rules default to `.github/release-rules.json`** (`--rules` overrides it); this repo
-  ships its own, with `src/**` and `pyproject.toml` as the shipped surface.
+  ships its own, with `python/src/**` and `python/pyproject.toml` as the shipped surface.
 - **Names:** MODULE.md `name` and `depends_on` use `^[a-z][a-z0-9_]*$` (importable, never coerced
   by YAML). REPO.md and PURPOSE.md `name` also allow `-`, since project and directory names do
   (`devkit-core`). PURPOSE.md `name` must equal its directory, like MODULE.md's.
-- **Self-hosted:** `make api-check` runs this checkout's own
-  `dk python api-check --layout flat devkit_core.cli`. The template-rendered `tools/api_check.py`
-  and `tools/release.py` are gone (no PyPI release).
+- **API check:** `make api-check` is the python stack's (template-owned), so it runs the dev image's
+  pinned `dk python api-check` over the whole package, not only `devkit_core.cli` (below), until dk
+  can read the API's modules from config.
 - **The public contract is the CLI and the schemas, not the Python modules.** Consumers run `dk`
   and read `dk docs schema`; nothing imports `devkit_core`. So the API griffe checks is
   `devkit_core.cli` alone, whose `__all__ = ["main"]` makes the console script's entry point its
@@ -143,14 +144,15 @@ every directory with its PURPOSE.md `purpose`, every module with its summary and
 
 ## Develop
 
-Generated from template-core (v1.2.2, library); `.copier-answers.yml` records it. Host needs:
+Generated from template-core (v2.0.2, library, the python stack); `.copier-answers.yml` records it. Host needs:
 docker, python3 and node (for the devcontainer CLI). Everything else runs in this checkout's
 devcontainer, the same one CI uses.
 
 ```bash
 make up         # build/start the devcontainer (postCreate: `make setup` = deps + git hooks)
 make            # list targets; on the host every target runs in this checkout's container
-make check      # the gate: prek hooks, ast-grep rule tests, deptry, pyrefly, pytest + coverage
+make check      # the gate: the core's hooks and gitleaks, then python-check (prek, ast-grep, deptry,
+                # pyrefly, pytest + coverage, api-check)
 make fix        # format + autofix
 make test-on PYTHON=3.13 # tests on another interpreter of the support window
 ```
@@ -160,6 +162,6 @@ code in `.github/`: `make repo-check`, `make repo-apply`.
 
 ## Release
 
-Bump `[project].version`, add its `CHANGELOG.md` section, merge, then tag the merge commit with
+Bump `[project].version` in `python/pyproject.toml`, add its `python/CHANGELOG.md` section, merge, then tag the merge commit with
 `make release VERSION=vX.Y.Z` (dry run first: `ARGS=--dry-run`; the `release` skill drives it). The
 `version-tags` ruleset makes tags immutable. Consumers pin the tag's commit SHA.

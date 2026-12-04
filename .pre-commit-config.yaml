@@ -1,4 +1,6 @@
-# managed by template-python-app. prek config (pre-commit compatible): tool versions come from uv.lock via `uv run`.
+# managed by template-core: the core's hooks, over every file in the repo. prek runs in workspace mode:
+# each stack adds its own in <stack>/.pre-commit-config.yaml (run from that directory, on its files).
+# The tools are baked into the dev image at one version each (.devcontainer/Dockerfile).
 default_install_hook_types: [pre-commit, pre-push]
 repos:
   - repo: builtin
@@ -14,58 +16,41 @@ repos:
       - id: detect-private-key
   - repo: local
     hooks:
-      - id: uv-lock
-        name: uv lock --check
-        entry: uv lock --check
+      - id: gitleaks
+        name: gitleaks (secrets in what is being committed)
+        entry: gitleaks git --pre-commit --staged --redact --no-banner
         language: system
-        files: ^(pyproject\.toml|uv\.lock)$
-        pass_filenames: false
-      - id: ruff-format
-        name: ruff format
-        entry: uv run ruff format --force-exclude
-        language: system
-        types: [python]
-      - id: ruff-check
-        name: ruff check
-        entry: uv run ruff check --force-exclude --fix --exit-non-zero-on-fix
-        language: system
-        types: [python]
-      - id: ast-grep
-        name: ast-grep scan (incl. suppression-needs-reason)
-        entry: uv run ast-grep scan --error
-        language: system
-        types: [python]
         pass_filenames: false
       - id: typos
         name: typos
-        entry: uv run typos
+        entry: typos --config typos.base.toml # merged with the project's _typos.toml
         language: system
         pass_filenames: false
       - id: actionlint
         name: actionlint
-        entry: uv run actionlint
+        entry: actionlint
         language: system
         files: ^\.github/workflows/
         pass_filenames: false
       - id: zizmor
         name: zizmor (workflow security)
-        entry: uv run zizmor .github/workflows # online audits when GH_TOKEN is set (CI); offline otherwise
+        entry: zizmor .github/workflows # online audits when GH_TOKEN is set (CI); offline otherwise
         language: system
         files: ^\.github/workflows/
         pass_filenames: false
       - id: hadolint
         name: hadolint
-        entry: hadolint --config .hadolint.yaml
+        entry: hadolint
         language: system
         files: (^|/)Dockerfile$
       - id: check-jsonschema-workflows
         name: check-jsonschema (GitHub workflows)
-        entry: uv run check-jsonschema --builtin-schema vendor.github-workflows
+        entry: check-jsonschema --builtin-schema vendor.github-workflows
         language: system
         files: ^\.github/workflows/.*\.ya?ml$
       - id: check-jsonschema-renovate
         name: check-jsonschema (Renovate)
-        entry: uv run check-jsonschema --builtin-schema vendor.renovate
+        entry: check-jsonschema --builtin-schema vendor.renovate
         language: system
         files: (^|/)renovate\.json5?$
       - id: no-copier-rej
@@ -73,9 +58,3 @@ repos:
         entry: found copier rejection files; resolve and delete them
         language: fail
         files: \.rej$
-      - id: pyrefly
-        name: pyrefly
-        entry: uv run pyrefly check
-        language: system
-        pass_filenames: false
-        stages: [pre-push]

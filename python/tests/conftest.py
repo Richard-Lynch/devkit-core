@@ -1,4 +1,8 @@
-"""Shared fixtures, test doubles and the hypothesis profile."""
+"""Shared fixtures, test doubles, hypothesis profiles and this project's pytest settings.
+
+Seeded by template-core: yours. pytest's base config is the template's pytest.toml; add markers and
+warning filters in ``pytest_configure`` below.
+"""
 
 import subprocess
 from collections.abc import Callable
@@ -9,8 +13,14 @@ from hypothesis import settings
 
 from devkit_core import facts
 
-# No deadline: CI runners are slow and noisy; pick another with --hypothesis-profile.
+# Profiles: `standard` by default. Pick another on the command line: `make test
+# ARGS="--hypothesis-profile=thorough"` (more examples, before a release, say) or `quick` (a fast
+# local loop).
+# No deadline in any: CI runners are slow and noisy. Tests can't read os.environ (banned), so the
+# profile is chosen on the command line, never from an environment variable.
 settings.register_profile("standard", max_examples=100, deadline=None)
+settings.register_profile("quick", max_examples=10, deadline=None)
+settings.register_profile("thorough", max_examples=1000, deadline=None)
 settings.load_profile("standard")
 
 PACKAGE = "demo_proj"

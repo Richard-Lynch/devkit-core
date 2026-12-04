@@ -4,6 +4,15 @@ Releasing is merging a PR that bumps `[project].version` and adds its section he
 merge commit `v<version>` (git tags only; no PyPI).
 Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions: [SemVer](https://semver.org).
 
+## [0.7.0]
+
+### Changed
+
+- devkit-core is on template-core v2.0.2: the package lives in `python/`. Install it with
+  `git+https://github.com/Richard-Lynch/devkit-core@<sha>#subdirectory=python` (template-core
+  v2.0.3 does); an install from the repo root fails from this release on. Earlier releases are
+  unchanged.
+
 ## [0.6.2]
 
 ### Fixed

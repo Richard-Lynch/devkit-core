@@ -182,8 +182,10 @@ def test_bad_rules_refuse(
 
 
 def test_the_repos_own_rules_classify_its_source_as_shipped() -> None:
-    root = Path(__file__).resolve().parents[1]
+    root = Path(__file__).resolve().parents[2]
     rules = classify.load_rules(root / classify.RULES)
-    assert classify.classify({"src/devkit_core/cli.py": ["x"]}, rules) == "shipped-surface"
+    assert classify.classify({"python/src/devkit_core/cli.py": ["x"]}, rules) == "shipped-surface"
+    assert classify.classify({"python/pyproject.toml": ["x"]}, rules) == "shipped-surface"
     assert classify.classify({".copier-answers.yml": ["x"]}, rules) == "template-update-only"
-    assert classify.classify({"tests/test_cli.py": ["x"]}, rules) == "none"
+    assert classify.classify({"python/stack.mk": ["x"]}, rules) == "template-update-only"
+    assert classify.classify({"python/tests/test_cli.py": ["x"]}, rules) == "none"
