@@ -4,6 +4,16 @@ Releasing is merging a PR that bumps `[project].version` and adds its section he
 merge commit `v<version>` (git tags only; no PyPI).
 Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions: [SemVer](https://semver.org).
 
+## [0.6.1]
+
+### Changed
+
+- `dk stack add|remove` ends with the steps left, which template-core#36's live run missed. After
+  add: "Next: `make check` (the host rebuilds the devcontainer), commit with any lockfile it
+  writes, and after merging, `make repo-apply`". After remove: "Next: `make check`, commit, open
+  the PR, then `make repo-apply` from its branch so its ruleset goes" (else the PR stays blocked
+  on the removed stack's required checks).
+
 ## [0.6.0]
 
 ### Added
