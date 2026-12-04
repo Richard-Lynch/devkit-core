@@ -15,7 +15,7 @@ template's to say: copier's validators refuse the rest.
 
 dk then does what copier cannot: REPO.md is the project's (seeded), so dk sets its `stacks` and
 rewrites its index, and `make check` passes as left. The dev container's config changes with the
-stacks, so the next `make` on the host rebuilds it.
+stacks, so the next `make` on the host rebuilds it; dk ends by saying the steps left (`NEXT`).
 """
 
 import json
@@ -144,6 +144,20 @@ def delete(root: Path, files: dict[str, bytes]) -> None:
             parent = parent.parent
 
 
+# What a person still has to do, said where they look (template-core#36's live run missed both):
+# the stack's first setup writes its lockfile, and the rulesets follow only after `repo-apply`.
+NEXT = {
+    "added": (
+        "`make check` (the host rebuilds the devcontainer), commit with any lockfile it writes, "
+        "and after merging, `make repo-apply`"
+    ),
+    "removed": (
+        "`make check`, commit, open the PR, then `make repo-apply` from its branch so its "
+        "ruleset goes"
+    ),
+}
+
+
 def finish(root: Path, name: str, done: str) -> int:
     """REPO.md's `stacks` and index after the change, then say what happened."""
     layout = Layout(facts.load(root))
@@ -158,7 +172,7 @@ def finish(root: Path, name: str, done: str) -> int:
             repo_md.write_text(fresh)
             print("REPO.md: stacks updated")
     code = docs.write_index(layout)
-    print(f"stack {name}: {done}. The next `make` on the host rebuilds the devcontainer.")
+    print(f"stack {name}: {done}. Next: {NEXT[done]}")
     return code
 
 

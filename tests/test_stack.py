@@ -131,7 +131,8 @@ def test_add_brings_the_stack_and_its_seeds(
     assert "- [`db/`](db/PURPOSE.md): The db stack.\n" in repo_md
     assert out.endswith(
         "REPO.md: stacks updated\nREPO.md: index rewritten\n"
-        "stack db: added. The next `make` on the host rebuilds the devcontainer.\n"
+        "stack db: added. Next: `make check` (the host rebuilds the devcontainer), commit with any "
+        "lockfile it writes, and after merging, `make repo-apply`\n"
     )
     assert main(["docs", "check", "--root", str(project)]) == 0
 
@@ -158,7 +159,8 @@ def test_remove_deletes_the_directory_and_what_copier_never_wrote(
     assert "stacks: []\n" in repo_md
     assert "python/" not in repo_md
     assert out.endswith(
-        "stack python: removed. The next `make` on the host rebuilds the devcontainer.\n"
+        "stack python: removed. Next: `make check`, commit, open the PR, then `make repo-apply` "
+        "from its branch so its ruleset goes\n"
     )
 
 
