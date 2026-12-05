@@ -13,6 +13,6 @@
       "Bash(git log:*)",
       "Bash(git show:*)"
     ],
-    "deny": ["Read(./.env)", "Read(./.env.*)"]
+    "deny": ["Read(./.env)", "Read(./.env.*)", "Read(./**/.env)"]
   }
 }

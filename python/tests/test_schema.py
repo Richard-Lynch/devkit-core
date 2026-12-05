@@ -3,7 +3,6 @@
 import json
 import shutil
 import subprocess
-import sys
 from pathlib import Path
 
 import pytest
@@ -115,8 +114,8 @@ def test_validator_keywords(value: object, rule: schema.Schema, ok: bool) -> Non
 
 
 def check_jsonschema() -> str:
-    found = shutil.which("check-jsonschema", path=str(Path(sys.executable).parent))
-    assert found, "check-jsonschema is a dev dependency"
+    found = shutil.which("check-jsonschema")
+    assert found, "check-jsonschema is a dev image tool (.devcontainer/Dockerfile)"
     return found
 
 

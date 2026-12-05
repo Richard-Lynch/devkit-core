@@ -10,8 +10,8 @@ allowed-tools:
 # Release devkit-core (L5)
 
 `make release` runs on the host: it pushes the tag as you and asks `gh` about CI. Releasing starts
-before it. A merged PR bumps `[project].version` and adds its `CHANGELOG.md` section, and that
-merge commit is what gets tagged.
+before it. A merged PR bumps `[project].version` (python/pyproject.toml) and adds its
+`python/CHANGELOG.md` section, and that merge commit is what gets tagged.
 
 1. `make release VERSION=vX.Y.Z ARGS=--dry-run` runs every check and lists the shipped changes
    since the last tag. It writes nothing.
