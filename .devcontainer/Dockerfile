@@ -61,7 +61,8 @@ RUN ln -s ../lib/node_modules/npm/bin/npm-cli.js /usr/local/bin/npm \
 # fully cached, a tag re-resolves the remote on every run (S5). The host's `make repo-check|apply`
 # reads this same pin (tools/dev.py), so it lives here only.
 # renovate: datasource=git-tags depName=Richard-Lynch/devkit-core packageName=https://github.com/Richard-Lynch/devkit-core version=v0.7.0
-ARG DEVKIT_CORE_REF=fe91d7aaeed264a84e374d998359e06ff730f860
+# TEMPORARY (devkit-core#21): this PR's fix commit, so its own api-check runs the fixed dk; template-core v2.0.4 restores the v0.7.1 pin.
+ARG DEVKIT_CORE_REF=1a5ea15420a452a959a83311f146253490632771
 RUN uv tool install "git+https://github.com/Richard-Lynch/devkit-core@${DEVKIT_CORE_REF}#subdirectory=python" \
     && dk --version
 # The bind-mounted checkout belongs to another uid in CI; git must still work in it. Any uid may
