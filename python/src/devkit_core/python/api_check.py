@@ -2,7 +2,9 @@
 
 Compares the package with the newest `v*` tag. With no tag yet there is nothing to break, and it
 says so. A deliberate break is a major version bump. griffe runs from the project's venv
-(`uv run --directory <stack>`), since dk itself is stdlib only.
+(`uv run --project <stack>`), since dk itself is stdlib only, with the repo root as its working
+directory: griffe resolves `--search` against a checkout of the tag's root, so the search path is
+the source directory relative to the repo root (`python/src`), the same in both trees.
 
 By default the whole package is the API. A project whose Python API is narrower (an application,
 or dk itself, whose contract is its CLI) names the modules that are its API: only those are
@@ -50,8 +52,8 @@ def scope(layout: Layout, objects: Sequence[str]) -> list[str]:
 
 def command(layout: Layout, tag: str, target: str | None = None) -> list[str]:
     target = target or layout.facts.require_package()
-    search = layout.src.relative_to(layout.stack).as_posix()
-    uv = ["uv", "run", "--directory", str(layout.stack)]
+    search = layout.rel(layout.src)
+    uv = ["uv", "run", "--project", str(layout.stack)]
     return [*uv, "griffe", "check", target, "--search", search, "--against", tag, "--verbose"]
 
 
@@ -64,6 +66,7 @@ def main(layout: Layout, objects: Sequence[str] = ()) -> int:
     failed = 0
     for target in targets:
         print(f"api-check: {target} against {tag}")
-        code = subprocess.run(command(layout, tag, target), check=False).returncode
+        argv = command(layout, tag, target)
+        code = subprocess.run(argv, check=False, cwd=layout.facts.root).returncode
         failed = failed or code
     return failed
