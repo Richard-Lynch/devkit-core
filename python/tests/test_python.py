@@ -354,29 +354,37 @@ def test_api_check_runs_griffe_against_the_newest_tag(
     git(repo, "commit", "--quiet", "-m", "x")
     for tag in ("v0.9.0", "v0.10.0", "w1"):
         git(repo, "tag", tag)
-    calls: list[list[str]] = []
+    calls: list[tuple[list[str], object]] = []
     real = subprocess.run
 
     def run(argv: list[str], **kwargs: object) -> subprocess.CompletedProcess[str]:
         if argv[0] == "git":
             return real(argv, cwd=repo, capture_output=True, text=True, check=True)
-        calls.append(argv)
+        calls.append((argv, kwargs.get("cwd")))
         return subprocess.CompletedProcess(argv, 3)
 
     monkeypatch.setattr(api_check.subprocess, "run", run)
     assert main(["python", "api-check", "--root", str(repo)]) == 3
     assert capsys.readouterr().out == "api-check: demo_proj against v0.10.0\n"
+    # griffe resolves --search against the tag checkout's root, so it runs from the repo root and
+    # searches python/src (a tag whose package is under python/src, as every v2 repo's is)
     assert calls == [
-        [
-            "uv", "run", "--directory", str(repo / "python"), "griffe", "check", "demo_proj",
-            "--search", "src", "--against", "v0.10.0", "--verbose",
-        ]
+        (
+            [
+                "uv", "run", "--project", str(repo / "python"), "griffe", "check", "demo_proj",
+                "--search", "python/src", "--against", "v0.10.0", "--verbose",
+            ],
+            repo,
+        )
     ]  # fmt: skip
 
 
-def test_api_check_flat_layout_runs_from_the_root(layout: Layout) -> None:
+def test_api_check_flat_layout_searches_src_from_the_root(layout: Layout) -> None:
+    """The old root-src layout (devkit-core before v0.7.0): the stack is the root, src is `src`."""
     flat = Layout(layout.facts, "flat")
-    assert api_check.command(flat, "v1.0.0")[:4] == ["uv", "run", "--directory", str(flat.stack)]
+    argv = api_check.command(flat, "v1.0.0")
+    assert argv[:4] == ["uv", "run", "--project", str(flat.stack)]
+    assert argv[argv.index("--search") + 1] == "src"
 
 
 def test_api_check_scope_defaults_to_the_package(layout: Layout) -> None:

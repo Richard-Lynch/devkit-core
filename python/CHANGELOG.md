@@ -4,6 +4,15 @@ Releasing is merging a PR that bumps `[project].version` and adds its section he
 merge commit `v<version>` (git tags only; no PyPI).
 Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions: [SemVer](https://semver.org).
 
+## [0.7.1]
+
+### Fixed
+
+- `dk python api-check` failed with ModuleNotFoundError in every repo whose release tag has its
+  package under `python/src`: griffe resolves `--search` against a checkout of the tag's root, and
+  dk passed `src` (relative to the stack). griffe now runs from the repo root (`uv run --project
+  python`) and searches `python/src`, the same path in both trees. Found by agent-sessions.
+
 ## [0.7.0]
 
 ### Changed

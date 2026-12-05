@@ -4,7 +4,7 @@
 # pyrefly.base.toml + pyrefly.toml, pytest.toml (+ tests/conftest.py), .coveragerc.toml.
 [project]
 name = "devkit-core"
-version = "0.7.0"
+version = "0.7.1"
 description = "Versioned behaviour for template-core repos: the dk CLI"
 readme = "README.md"
 requires-python = ">=3.13"
