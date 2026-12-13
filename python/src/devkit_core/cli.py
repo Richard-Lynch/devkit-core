@@ -47,7 +47,12 @@ def layout_of(args: argparse.Namespace) -> Layout:
 
 HANDLERS: dict[str, Handler] = {
     "help": lambda a: make_help.main(a.makefiles),
-    "repo": lambda a: repo.main(root_of(a), a.action),
+    "repo": lambda a: repo.main(
+        root_of(a),
+        a.action,
+        parts=[p for p, on in zip(repo.PARTS, (a.rulesets_only, a.contexts), strict=True) if on],
+        as_json=a.json,
+    ),
     "docs check": lambda a: docs.check(layout_of(a)),
     "docs index": lambda a: docs.write_index(layout_of(a)),
     "docs schema": lambda a: docs.show_schema(a.kind),
@@ -129,6 +134,16 @@ def changelog_commands(add: Callable[..., argparse.ArgumentParser], sub: Sub) ->
     )
 
 
+def repo_arguments(found: argparse.ArgumentParser) -> None:
+    found.add_argument("action", choices=["check", "apply", "checks"])
+    for flag, text in (
+        ("--rulesets-only", "check: only the rulesets' enforcement, conditions and rules"),
+        ("--contexts", "check: only that each required check reported on the default branch"),
+        ("--json", "checks: as JSON, for tools"),
+    ):
+        found.add_argument(flag, action="store_true", help=text)
+
+
 def parser() -> argparse.ArgumentParser:
     common = argparse.ArgumentParser(add_help=False)
     common.add_argument(
@@ -154,9 +169,14 @@ def parser() -> argparse.ArgumentParser:
     sub(
         commands.add_parser, "help", "list the make targets documented with `## `", "help"
     ).add_argument("makefiles", nargs="+", type=Path, metavar="MAKEFILE")
-    sub(
-        commands.add_parser, "repo", "check or apply .github/ settings on GitHub", "repo"
-    ).add_argument("action", choices=["check", "apply"])
+    repo_arguments(
+        sub(
+            commands.add_parser,
+            "repo",
+            "check or apply .github/ settings on GitHub; list the required checks",
+            "repo",
+        )
+    )
 
     docs_group = commands.add_parser(
         "docs", help="REPO.md / PURPOSE.md / MODULE.md"

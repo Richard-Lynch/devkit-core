@@ -31,6 +31,8 @@ def test_no_command_is_a_usage_error(capsys: pytest.CaptureFixture[str]) -> None
     [
         ["help", "Makefile"],
         ["repo", "check"],
+        ["repo", "check", "--rulesets-only", "--contexts"],
+        ["repo", "checks", "--json"],
         ["docs", "check"],
         ["docs", "index"],
         ["docs", "schema", "module"],

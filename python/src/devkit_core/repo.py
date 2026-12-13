@@ -1,7 +1,8 @@
-"""`dk repo check|apply`: the repository's GitHub settings as code.
+"""`dk repo check|apply|checks`: the repository's GitHub settings as code.
 
     dk repo check   read-only: exit 1 listing every difference from the files
     dk repo apply   create/update what the files declare, delete undeclared rulesets, then check
+    dk repo checks  offline: every required status check, its ruleset, workflow and make target
 
 Declared in `.github/rulesets/*.json` (one ruleset per file, matched to GitHub's by name; GitHub
 layers every ruleset that targets a ref, so a stack adds its own file) and
@@ -13,18 +14,41 @@ one no file declares (a removed stack's `ci-<stack>`, whose required check would
 is a difference, and apply deletes it. Rulesets inherited from the organisation are not the
 repo's. Runs on the host (`make repo-check`, `make repo-apply`): it needs `gh` logged in as a
 repository admin, which CI's token is not.
+
+Two parts of `check` need no admin, so CI's read-only `GITHUB_TOKEN` runs them (the weekly drift
+job); given either flag, `check` runs only the parts named:
+
+    --rulesets-only  the rulesets' enforcement, conditions and rules (bypass_actors is admin-only)
+    --contexts       every required check declared here reported on the default branch's newest
+                     commit (a job renamed in its workflow but not in the ruleset never reports,
+                     and PRs wait on it forever)
 """
 
 import json
+import re
 import subprocess
 import tempfile
 import urllib.parse
+from collections.abc import Collection
+from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import NotRequired, TypedDict
 
 from devkit_core.facts import DkError
 
 RULESET_FIELDS = ("target", "enforcement", "conditions", "bypass_actors", "rules")
+# What GitHub shows a token without admin rights: the read-only comparison (CI's GITHUB_TOKEN).
+READ_ONLY_FIELDS = ("enforcement", "conditions", "rules")
+PARTS = ("rulesets", "contexts")
+APPLY = "run `make repo-apply` on the host"
+PAGE = 100
+# A context names its make target (`python / make python-check (devcontainer)`); a target whose
+# argument the context carries positionally takes it as this variable (`make test-on PYTHON=3.13`).
+MAKE = re.compile(r"\bmake ([\w.-]+)((?: [\w.=-]+)*)")
+ARGUMENT = {"test-on": "PYTHON"}
+# A workflow's job ids and names, read line by line (dk is stdlib-only: no YAML parser).
+JOB_ID = re.compile(r"""["']?([\w-]+)["']?:\s*(?:#.*)?""")
+JOB_NAME = re.compile(r"""name:\s*["']?(.+?)["']?\s*(?:#.*)?""")
 
 type Object = dict[str, object]
 
@@ -139,6 +163,133 @@ def declared_rules(want: object, have: object) -> list[object]:
     ]
 
 
+def declared_rulesets(root: Path) -> dict[str, Object]:
+    """Every declared ruleset by name, from all of `.github/rulesets/*.json`.
+
+    Raises:
+        RepoError: two files declare the same name (one would silently win).
+    """
+    found: dict[str, Object] = {}
+    origin: dict[str, str] = {}
+    for path in sorted((root / ".github" / "rulesets").glob("*.json")):
+        ruleset = as_object(json.loads(path.read_text()))
+        title = str(ruleset.get("name", ""))
+        if not title:
+            msg = f"{path.name}: a ruleset needs a name"
+            raise RepoError(msg)
+        if title in found:
+            msg = f"ruleset {title!r} is declared in both {origin[title]} and {path.name}"
+            raise RepoError(msg)
+        found[title], origin[title] = ruleset, path.name
+    return found
+
+
+@dataclass(frozen=True)
+class Check:
+    """A required status check: who requires it, which workflow produces it, how to run it here."""
+
+    context: str
+    ruleset: str
+    workflow: str  # `.github/workflows/<file>`; "" when no workflow has the context's job
+    local: str  # the make target the context names; "" when it names none
+    integration_id: int | None  # the app that must report it (GitHub Actions: 15368)
+
+
+def job_keys(text: str) -> set[str]:
+    """A workflow's job ids and job names: what a check run's name starts with."""
+    keys: set[str] = set()
+    in_jobs, indent = False, 0
+    for line in text.splitlines():
+        stripped = line.strip()
+        if not stripped or stripped.startswith("#"):
+            continue
+        depth = len(line) - len(line.lstrip(" "))
+        if depth == 0:
+            in_jobs, indent = stripped.split("#")[0].strip() == "jobs:", 0
+            continue
+        if not in_jobs:
+            continue
+        indent = indent or depth
+        if depth == indent and (job := JOB_ID.fullmatch(stripped)):
+            keys.add(job[1])
+        elif depth == 2 * indent and (name := JOB_NAME.fullmatch(stripped)):
+            keys.add(name[1])
+    return keys
+
+
+def workflow_of(root: Path, context: str) -> str:
+    """The workflow whose job produces ``context``.
+
+    A reusable workflow's check runs are named `<caller job> / <called job>`, so the caller's job
+    id (or name) before the first ` / ` finds the file; a plain job's run is its name.
+    """
+    caller = context.split(" / ", 1)[0]
+    workflows = root / ".github" / "workflows"
+    for path in sorted([*workflows.glob("*.yml"), *workflows.glob("*.yaml")]):
+        if caller in job_keys(path.read_text()):
+            return path.relative_to(root).as_posix()
+    return ""
+
+
+def local_target(context: str) -> str:
+    """The make target a context names (`make check-core`), with its argument; "" if none."""
+    named = MAKE.search(context)
+    if named is None:
+        return ""
+    target, rest = named[1], named[2].split()
+    if rest and target in ARGUMENT and len(rest) == 1 and "=" not in rest[0]:
+        rest = [f"{ARGUMENT[target]}={rest[0]}"]
+    return " ".join(["make", target, *rest])
+
+
+def required_checks(root: Path) -> list[Check]:
+    """Every status check an active branch ruleset requires, in file order (offline, pure)."""
+    found: list[Check] = []
+    for title, ruleset in declared_rulesets(root).items():
+        if ruleset.get("enforcement") != "active" or ruleset.get("target", "branch") != "branch":
+            continue
+        for rule in as_objects(ruleset.get("rules", [])):
+            if rule.get("type") != "required_status_checks":
+                continue
+            parameters = as_object(rule.get("parameters", {}))
+            for status in as_objects(parameters.get("required_status_checks", [])):
+                context = str(status["context"])
+                app = status.get("integration_id")
+                found.append(
+                    Check(
+                        context=context,
+                        ruleset=title,
+                        workflow=workflow_of(root, context),
+                        local=local_target(context),
+                        integration_id=app if isinstance(app, int) else None,
+                    )
+                )
+    return found
+
+
+def show_checks(root: Path, *, as_json: bool = False) -> int:
+    """Print the required checks: a table, or JSON for tools (the repo-gate skill)."""
+    checks = required_checks(root)
+    if as_json:
+        print(json.dumps([asdict(check) for check in checks], indent=2))
+        return 0
+    if not checks:
+        print("no ruleset in .github/rulesets/ requires a status check")
+        return 0
+    rows = [
+        ("CHECK", "RULESET", "WORKFLOW", "LOCAL"),
+        *((c.context, c.ruleset, c.workflow or "-", c.local or "-") for c in checks),
+    ]
+    widths = [max(len(row[i]) for row in rows) for i in range(3)]
+    for row in rows:
+        print(
+            "  ".join(
+                [*(cell.ljust(width) for cell, width in zip(row[:3], widths, strict=True)), row[3]]
+            )
+        )
+    return 0
+
+
 class Repo:
     """The declared settings of the checkout at ``root``, compared with or applied to GitHub."""
 
@@ -148,24 +299,7 @@ class Repo:
         self.gh = self.github.call
 
     def rulesets(self) -> dict[str, Object]:
-        """Every declared ruleset by name, from all of `.github/rulesets/*.json`.
-
-        Raises:
-            RepoError: two files declare the same name (one would silently win).
-        """
-        found: dict[str, Object] = {}
-        origin: dict[str, str] = {}
-        for path in sorted((self.root / ".github" / "rulesets").glob("*.json")):
-            ruleset = as_object(json.loads(path.read_text()))
-            title = str(ruleset.get("name", ""))
-            if not title:
-                msg = f"{path.name}: a ruleset needs a name"
-                raise RepoError(msg)
-            if title in found:
-                msg = f"ruleset {title!r} is declared in both {origin[title]} and {path.name}"
-                raise RepoError(msg)
-            found[title], origin[title] = ruleset, path.name
-        return found
+        return declared_rulesets(self.root)
 
     def declared(self) -> Declared:
         loaded: Declared = json.loads((self.root / ".github" / "repo-settings.json").read_text())
@@ -198,7 +332,7 @@ class Repo:
         found = as_object(self.gh("GET", path))
         return sorted(str(p["name"]) for p in as_objects(found.get("branch_policies", [])))
 
-    def ruleset_differences(self, name: str) -> list[str]:
+    def ruleset_differences(self, name: str, fields: Collection[str] = RULESET_FIELDS) -> list[str]:
         found: list[str] = []
         live = self.live_rulesets(name)
         found.extend(
@@ -210,7 +344,7 @@ class Repo:
                 found.append(f"ruleset {title!r}: missing")
                 continue
             have = as_object(self.gh("GET", f"repos/{name}/rulesets/{live[title]}"))
-            for field in RULESET_FIELDS:
+            for field in fields:
                 mine, theirs = want.get(field), have.get(field)
                 if field == "rules":
                     mine, theirs = normalise(mine), normalise(declared_rules(mine, theirs))
@@ -280,6 +414,54 @@ class Repo:
             *self.label_differences(name, want.get("labels", [])),
         ]
 
+    def check_runs(self, name: str, sha: str) -> list[Object]:
+        """Every check run on commit ``sha``, page by page."""
+        runs: list[Object] = []
+        page = 1
+        while True:
+            path = f"repos/{name}/commits/{sha}/check-runs?per_page={PAGE}&page={page}"
+            batch = as_objects(as_object(self.gh("GET", path)).get("check_runs", []))
+            runs += batch
+            if len(batch) < PAGE:
+                return runs
+            page += 1
+
+    def context_differences(self, name: str) -> list[str]:
+        """Each required check that never reported on the default branch's newest commit.
+
+        Required workflows run on every push to it, so a context missing there is one no job
+        produces any more: a job or matrix renamed without its ruleset. A check run counts only
+        from the app the ruleset names (its `integration_id`), as GitHub counts it.
+        """
+        checks = required_checks(self.root)
+        if not checks:
+            return []
+        branch = str(as_object(self.gh("GET", f"repos/{name}")).get("default_branch", "main"))
+        sha = str(as_object(self.gh("GET", f"repos/{name}/commits/{branch}")).get("sha", ""))
+        reported: set[tuple[str, object]] = set()
+        for run in self.check_runs(name, sha):
+            app = run.get("app")
+            reported.add((str(run.get("name")), as_object(app).get("id") if app else None))
+        names = {run_name for run_name, _ in reported}
+        found: list[str] = []
+        for check in checks:
+            if check.integration_id is None:
+                seen = check.context in names
+            else:
+                seen = (check.context, check.integration_id) in reported
+            if not seen:
+                source = (
+                    f"{check.workflow} no longer produces it"
+                    if check.workflow
+                    else "no workflow in .github/workflows/ produces it"
+                )
+                found.append(
+                    f"required check {check.context!r} (ruleset {check.ruleset!r}): never "
+                    f"reported on {branch} {sha[:7]}; {source}: rename the job back, or change "
+                    "the ruleset's context and run `make repo-apply`"
+                )
+        return found
+
     def apply_environments(self, name: str, want: dict[str, Environment]) -> None:
         policy = {"protected_branches": False, "custom_branch_policies": True}
         for env, spec in want.items():
@@ -326,13 +508,58 @@ class Repo:
         self.apply_labels(name, want.get("labels", []))
 
 
-def main(root: Path, action: str, github: GitHub | None = None) -> int:
+def read_only_differences(
+    repo: Repo, name: str, parts: Collection[str]
+) -> tuple[list[str], list[str]]:
+    """(the ruleset differences, every difference) of the read-only ``parts``.
+
+    Raises:
+        RepoError: GitHub refused a read; on a 403 or 404, says what the token may lack.
+    """
+    try:
+        drift = repo.ruleset_differences(name, READ_ONLY_FIELDS) if "rulesets" in parts else []
+        return drift, [*drift, *(repo.context_differences(name) if "contexts" in parts else [])]
+    except RepoError as error:
+        if not re.search(r"HTTP 40[34]", str(error)):
+            raise
+        msg = (
+            f"{error}: this token cannot read it (a private repo's GITHUB_TOKEN may not; it may "
+            "need a GitHub App token, template-core#115)"
+        )
+        raise RepoError(msg) from error
+
+
+def main(
+    root: Path,
+    action: str,
+    github: GitHub | None = None,
+    *,
+    parts: Collection[str] = (),
+    as_json: bool = False,
+) -> int:
+    """Run ``action``; ``parts`` (of PARTS) limits `check` to its read-only parts.
+
+    Raises:
+        DkError: ``parts`` given to an action other than check, or ``as_json`` to one but checks.
+    """
+    if parts and action != "check":
+        msg = "--rulesets-only and --contexts go with `dk repo check` only"
+        raise DkError(msg)
+    if as_json and action != "checks":
+        msg = "--json goes with `dk repo checks` only"
+        raise DkError(msg)
+    if action == "checks":
+        return show_checks(root, as_json=as_json)
     repo = Repo(root, github)
     name = repo.github.name()
     if action == "apply":
         repo.apply(name)
-    found = repo.differences(name)
+    if parts:
+        drift, found = read_only_differences(repo, name, parts)
+    else:
+        found = drift = repo.differences(name)
     for line in found:
         print(line)
-    print(f"{name}: {'matches .github/' if not found else f'{len(found)} difference(s)'}")
+    summary = "matches .github/" if not found else f"{len(found)} difference(s)"
+    print(f"{name}: {summary}{f'; {APPLY}' if drift else ''}")
     return 1 if found else 0
