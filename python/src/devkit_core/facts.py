@@ -165,6 +165,22 @@ def load(root: Path) -> Facts:
     )
 
 
+def load_or_bare(root: Path) -> Facts:
+    """The repo facts, or only the root when there is no answers file.
+
+    For commands that need nothing but the checkout (the changelog fragments): template-core
+    itself releases with them and was not generated from itself.
+
+    Raises:
+        DkError: the answers file exists but is wrong (as ``load``).
+    """
+    if (root / ANSWERS).is_file():
+        return load(root)
+    return Facts(
+        root=root, project_name=root.name, package_name=None, kind="", stacks=(), answers={}
+    )
+
+
 @dataclass(frozen=True)
 class Layout:
     """Where a repo's Python lives: ``python/`` (stack, template-core v2) or the root (flat)."""

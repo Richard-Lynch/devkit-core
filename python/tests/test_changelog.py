@@ -836,3 +836,83 @@ def test_gate_in_ci_passes_a_pushed_merge_commit(
     github(work, monkeypatch, {})
     assert gate(work) == 0
     assert "not a pull request" in capsys.readouterr().out
+
+
+# --- a repo with no answers file (template-core itself, --layout flat) -------------------------
+
+
+@pytest.fixture
+def template_core(tmp_path: Path) -> Path:
+    """template-core's shape: Python at the root, shipped `template/**`, no .copier-answers.yml."""
+    origin = tmp_path / "tc.git"
+    git(tmp_path, "init", "--quiet", "--bare", "--initial-branch=main", str(origin))
+    clone = tmp_path / "tc"
+    git(tmp_path, "clone", "--quiet", str(origin), str(clone))
+    git(clone, "symbolic-ref", "HEAD", "refs/heads/main")
+    rules = {"template_owned": [], "shipped": ["template/**", "copier.yml"], "pin_files": []}
+    write(clone / ".github" / "release-rules.json", json.dumps(rules | {"pin_line": "^$"}))
+    write(clone / "pyproject.toml", pyproject("2.1.0"))
+    write(clone / "CHANGELOG.md", CHANGELOG.replace("0.4.0", "2.1.0"))
+    write(clone / "changelog.d" / "README.md", "Fragments.\n")
+    write(clone / "template" / "a.txt", "1\n")
+    commit(clone, "init (#1)")
+    git(clone, "tag", "v2.1.0")
+    git(clone, "push", "--quiet", "origin", "main", "v2.1.0")
+    git(clone, "switch", "--quiet", "-c", "feat/z")
+    return clone
+
+
+def test_fragments_work_without_an_answers_file(
+    template_core: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    write(template_core / "template" / "a.txt", "2\n")
+    assert dk(template_core, "release", "check-fragments", "--layout", "flat") == 1
+    assert "template/a.txt" in capsys.readouterr().err
+    flat = ("--layout", "flat")
+    assert dk(template_core, "release", "fragment", *flat, "fixed", "A is 2.") == 0
+    assert (template_core / "changelog.d" / "z.fixed.md").read_text() == "A is 2.\n"
+    assert dk(template_core, "release", "check-fragments", *flat) == 0
+    commit(template_core, "fix: a (#2)")
+    assert dk(template_core, "release", "prepare", *flat) == 0
+    assert 'version = "2.1.1"' in (template_core / "pyproject.toml").read_text()
+    changelog_md = (template_core / "CHANGELOG.md").read_text()
+    assert "## [2.1.1] - " in changelog_md
+    assert "- A is 2. (#2)" in changelog_md
+
+
+def test_a_wrong_answers_file_still_fails(
+    template_core: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    write(template_core / ".copier-answers.yml", "kind: library\n")  # no project_name
+    assert dk(template_core, "release", "check-fragments", "--layout", "flat") == 1
+    assert "project_name" in capsys.readouterr().err
+
+
+def test_the_stack_layout_without_python_is_refused(
+    template_core: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """No answers file and the default layout: no stray python/ is created."""
+    assert dk(template_core, "release", "fragment", "fixed", "A.") == 1
+    assert "no python/ here: use --layout flat" in capsys.readouterr().err
+    assert not (template_core / "python").exists()
+    assert dk(template_core, "release", "check-fragments") == 0  # no python/changelog.d/: off
+    assert "not in use here" in capsys.readouterr().out
+
+
+def test_an_answers_file_that_does_not_parse_fails(
+    template_core: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    write(template_core / ".copier-answers.yml", "{{ not: [yaml\n")
+    assert dk(template_core, "release", "fragment", "--layout", "flat", "fixed", "A.") == 1
+    assert ".copier-answers.yml" in capsys.readouterr().err
+
+
+def test_a_generated_repo_still_reads_its_answers(
+    work: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    git(work, "switch", "--quiet", "-c", "feat/q")
+    assert dk(work, "release", "fragment", "fixed", "Q.") == 0
+    assert (work / "python" / "changelog.d" / "q.fixed.md").read_text() == "Q.\n"
+    write(work / ".copier-answers.yml", "kind: library\n")  # the answers are read: no project_name
+    assert dk(work, "release", "fragment", "--slug", "r", "fixed", "R.") == 1
+    assert "project_name" in capsys.readouterr().err

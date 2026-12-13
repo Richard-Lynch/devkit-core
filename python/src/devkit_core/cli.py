@@ -45,6 +45,11 @@ def layout_of(args: argparse.Namespace) -> Layout:
     return Layout(facts.load(root_of(args)), args.layout)
 
 
+def checkout_layout_of(args: argparse.Namespace) -> Layout:
+    """``layout_of`` for commands that need only the checkout: no answers file is fine."""
+    return Layout(facts.load_or_bare(root_of(args)), args.layout)
+
+
 HANDLERS: dict[str, Handler] = {
     "help": lambda a: make_help.main(a.makefiles),
     "repo": lambda a: repo.main(
@@ -74,11 +79,13 @@ HANDLERS: dict[str, Handler] = {
     "python release": lambda a: python_release.main(layout_of(a), a.action),
     "release classify": lambda a: classify.main(root_of(a), a.rules, a.base),
     "release tag": lambda a: release.tag(root_of(a), a.version, dry_run=a.dry_run),
-    "release fragment": lambda a: changelog.fragment(layout_of(a), a.type, a.text, a.slug),
-    "release prepare": lambda a: changelog.prepare(layout_of(a), a.notes, dry_run=a.dry_run),
-    "release pr": lambda a: changelog.pr(layout_of(a), a.lock, a.notes, dry_run=a.dry_run),
+    "release fragment": lambda a: changelog.fragment(checkout_layout_of(a), a.type, a.text, a.slug),
+    "release prepare": lambda a: changelog.prepare(
+        checkout_layout_of(a), a.notes, dry_run=a.dry_run
+    ),
+    "release pr": lambda a: changelog.pr(checkout_layout_of(a), a.lock, a.notes, dry_run=a.dry_run),
     "release check-fragments": lambda a: changelog.check(
-        layout_of(a), a.base, no_changelog=a.no_changelog
+        checkout_layout_of(a), a.base, no_changelog=a.no_changelog
     ),
     "template-why": lambda a: template_why.main(root_of(a), a.files),
     "friction": lambda a: friction.main(

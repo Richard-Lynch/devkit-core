@@ -122,6 +122,9 @@ less its `template_owned` when the file exists, else the stack's `src/**` and `p
 bump needs no fragment). Notes alone are not a fragment. The `no-changelog` label skips the
 fragment rule only, and its workflow must rerun on `labeled`/`unlabeled` to see it.
 
+The four fragment commands need only the checkout, so they also run in a repo with no
+`.copier-answers.yml` (template-core itself, with `--layout flat`).
+
 A job that runs dk inside a devcontainer has no `GITHUB_EVENT_PATH` (the event file stays on the
 runner). From a detached checkout with no event, `check-fragments` asks GitHub through `gh` (the
 job's `GH_TOKEN`, every page) for the open pull request whose head is HEAD, else, when HEAD is a
