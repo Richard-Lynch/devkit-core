@@ -417,8 +417,12 @@ def fragment(layout: Layout, kind: str, text: str, slug: str | None) -> int:
     """Write ``<stack>/changelog.d/<slug>.<kind>.md``.
 
     Raises:
-        DkError: no slug (a detached HEAD without --slug), or the file exists.
+        DkError: no slug (a detached HEAD without --slug), the file exists, or the layout's
+            Python directory does not (``python/`` in a repo with Python at the root).
     """
+    if not layout.stack.is_dir():
+        msg = f"no {layout.rel(layout.stack)}/ here: use --layout flat when Python is at the root"
+        raise DkError(msg)
     slug = slug or branch_slug(layout.facts.root)
     if not slug:
         msg = "no branch to name the fragment after: pass --slug"

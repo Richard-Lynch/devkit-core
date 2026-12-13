@@ -886,3 +886,33 @@ def test_a_wrong_answers_file_still_fails(
     write(template_core / ".copier-answers.yml", "kind: library\n")  # no project_name
     assert dk(template_core, "release", "check-fragments", "--layout", "flat") == 1
     assert "project_name" in capsys.readouterr().err
+
+
+def test_the_stack_layout_without_python_is_refused(
+    template_core: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """No answers file and the default layout: no stray python/ is created."""
+    assert dk(template_core, "release", "fragment", "fixed", "A.") == 1
+    assert "no python/ here: use --layout flat" in capsys.readouterr().err
+    assert not (template_core / "python").exists()
+    assert dk(template_core, "release", "check-fragments") == 0  # no python/changelog.d/: off
+    assert "not in use here" in capsys.readouterr().out
+
+
+def test_an_answers_file_that_does_not_parse_fails(
+    template_core: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    write(template_core / ".copier-answers.yml", "{{ not: [yaml\n")
+    assert dk(template_core, "release", "fragment", "--layout", "flat", "fixed", "A.") == 1
+    assert ".copier-answers.yml" in capsys.readouterr().err
+
+
+def test_a_generated_repo_still_reads_its_answers(
+    work: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    git(work, "switch", "--quiet", "-c", "feat/q")
+    assert dk(work, "release", "fragment", "fixed", "Q.") == 0
+    assert (work / "python" / "changelog.d" / "q.fixed.md").read_text() == "Q.\n"
+    write(work / ".copier-answers.yml", "kind: library\n")  # the answers are read: no project_name
+    assert dk(work, "release", "fragment", "--slug", "r", "fixed", "R.") == 1
+    assert "project_name" in capsys.readouterr().err
