@@ -11,6 +11,7 @@ from pathlib import Path
 
 from devkit_core import (
     __version__,
+    changelog,
     classify,
     deps,
     docs,
@@ -68,11 +69,64 @@ HANDLERS: dict[str, Handler] = {
     "python release": lambda a: python_release.main(layout_of(a), a.action),
     "release classify": lambda a: classify.main(root_of(a), a.rules, a.base),
     "release tag": lambda a: release.tag(root_of(a), a.version, dry_run=a.dry_run),
+    "release fragment": lambda a: changelog.fragment(layout_of(a), a.type, a.text, a.slug),
+    "release prepare": lambda a: changelog.prepare(layout_of(a), a.notes, dry_run=a.dry_run),
+    "release pr": lambda a: changelog.pr(layout_of(a), a.lock, a.notes, dry_run=a.dry_run),
+    "release check-fragments": lambda a: changelog.check(
+        layout_of(a), a.base, no_changelog=a.no_changelog
+    ),
     "template-why": lambda a: template_why.main(root_of(a), a.files),
     "friction": lambda a: friction.main(
         root_of(a), a.draft, dry_run=a.dry_run, no_search=a.no_search
     ),
 }
+
+
+type Sub = Callable[
+    [Callable[..., argparse.ArgumentParser], str, str, str], argparse.ArgumentParser
+]
+
+
+def changelog_commands(add: Callable[..., argparse.ArgumentParser], sub: Sub) -> None:
+    """`dk release fragment|prepare|pr|check-fragments` (changelog.py)."""
+    fragment = sub(
+        add,
+        "fragment",
+        f"write a changelog fragment <stack>/{changelog.FRAGMENTS}/<slug>.<type>.md",
+        "release fragment",
+    )
+    fragment.add_argument("type", choices=[*changelog.GROUPS, changelog.NOTES])
+    fragment.add_argument("text", metavar="TEXT", help="the bullet's text (or the notes)")
+    fragment.add_argument("--slug", help="the file's name (default: the branch's last part)")
+    built = {
+        action: sub(add, action, text, f"release {action}")
+        for action, text in (
+            ("prepare", "collect the fragments into the next version's CHANGELOG section"),
+            ("pr", "rebuild release/next from origin/main, prepare it, open or update its PR"),
+        )
+    }
+    for found in built.values():
+        found.add_argument(
+            "--notes", type=Path, help="the notes file (default: <stack>/docs/release-notes.md)"
+        )
+        found.add_argument(
+            "--dry-run", action="store_true", help="say what it would do; write nothing"
+        )
+    built["pr"].add_argument(
+        "--lock", metavar="CMD", help="refresh the lockfile, e.g. 'uv lock --directory python'"
+    )
+    check = sub(
+        add,
+        "check-fragments",
+        "fail on a version edit outside release/* or a shipped change without a fragment",
+        "release check-fragments",
+    )
+    check.add_argument("--base", help="compare with this ref (default: the PR's base)")
+    check.add_argument(
+        "--no-changelog",
+        action="store_true",
+        help=f"no fragment needed (CI: the PR's {changelog.LABEL} label)",
+    )
 
 
 def parser() -> argparse.ArgumentParser:
@@ -204,6 +258,7 @@ def parser() -> argparse.ArgumentParser:
         action="store_true",
         help="run every check, say what it would do; write nothing",
     )
+    changelog_commands(release_group.add_parser, sub)
 
     sub(
         commands.add_parser,

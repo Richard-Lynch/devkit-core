@@ -58,5 +58,9 @@ frontmatter (a flat subset: `key: value` or `key: [a, b]`, one per line):
   only `schema.KEYWORDS` (a test checks), and `python/tests/test_schema.py` must agree with
   check-jsonschema. The frontmatter subset is in `frontmatter.py`; keep it a subset YAML parses
   identically.
-- Releasing: bump `[project].version` in python/pyproject.toml, add the python/CHANGELOG.md section,
-  merge; the owner tags it. Consumers pin the commit SHA with a `# vX.Y.Z` comment.
+- Changelog: a PR that changes `python/src/**` or `[project]` adds a fragment,
+  `python/changelog.d/<slug>.<type>.md` (`dk release fragment TYPE TEXT`); never edit
+  `[project].version` or add a python/CHANGELOG.md section outside a `release/*` branch.
+- Releasing: the release PR (`dk release pr`) bumps `[project].version` and writes the
+  python/CHANGELOG.md section from the fragments; merge it; the owner tags it. Consumers pin the
+  commit SHA with a `# vX.Y.Z` comment.
