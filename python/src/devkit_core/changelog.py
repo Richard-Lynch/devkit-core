@@ -197,6 +197,38 @@ def collect(layout: Layout, tree: Tree) -> list[Fragment] | None:
     return out
 
 
+def declared_break(layout: Layout, tag: str) -> str | None:
+    """What declares a public-API break since ``tag`` (`dk python api-check`), or None.
+
+    An unreleased fragment of a major type (breaking, removed): every fragment in the tree is one
+    since the last release, which deleted the ones before. Or, on the release PR, the prepared
+    version's CHANGELOG section when it is above ``tag`` and has a Breaking or Removed group:
+    `prepare` moved the fragments there, and bumped only the minor while 0.x.
+
+    Raises:
+        DkError: a misnamed, empty or symlinked fragment.
+    """
+    tree = Tree(layout.facts.root)
+    for fragment in collect(layout, tree) or []:
+        if fragment.kind in MAJOR:
+            return fragment.rel
+    version = project_of(tree.read(stack_rel(layout, "pyproject.toml"))).get("version")
+    ours = f"v{version}"
+    if not (release.VERSION.fullmatch(ours) and release.VERSION.fullmatch(tag)):
+        return None
+    if release.semver(ours) <= release.semver(tag):
+        return None
+    path = python_release.changelog(layout)
+    try:
+        section = python_release.notes(path.read_text() if path.is_file() else "", str(version))
+    except DkError:
+        return None
+    titles = "|".join(GROUPS[kind] for kind in sorted(MAJOR))
+    if re.search(rf"^### ({titles})\s*$", section, re.MULTILINE):
+        return f"{layout.rel(path)} [{version}]"
+    return None
+
+
 def pr_number(root: Path, rev: str, rel: str) -> int | None:
     """The PR that added ``rel``: ``(#N)`` ending the subject of the commit that added it."""
     subjects = git(root, "log", "--diff-filter=A", "--format=%s", rev, "--", rel).splitlines()

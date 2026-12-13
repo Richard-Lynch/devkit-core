@@ -1,11 +1,15 @@
 """`dk python api-check`: fail on a breaking public-API change since the last release tag (griffe).
 
 Compares the package with the newest `v*` tag. With no tag yet there is nothing to break, and it
-says so. A deliberate break is a major version bump: when `[project].version` has a major above
-the tag's, griffe still lists the breaks but the check passes. griffe runs from the project's venv
-(`uv run --project <stack>`), since dk itself is stdlib only, with the repo root as its working
-directory: griffe resolves `--search` against a checkout of the tag's root, so the search path is
-the source directory relative to the repo root (`python/src`), the same in both trees.
+says so. A deliberate break is declared; griffe still lists the breaks, but the check passes. It is
+declared by `[project].version` with a major above the tag's, or by an unreleased `breaking` or
+`removed` changelog fragment (on the release PR, by the prepared version's CHANGELOG section with
+that group: `dk release prepare` bumps only the minor while 0.x).
+
+griffe runs from the project's venv (`uv run --project <stack>`), since dk itself is stdlib only,
+with the repo root as its working directory: griffe resolves `--search` against a checkout of the
+tag's root, so the search path is the source directory relative to the repo root (`python/src`),
+the same in both trees.
 
 By default the whole package is the API. A project whose Python API is narrower (an application,
 or dk itself, whose contract is its CLI) names the modules that are its API, in its pyproject.toml
@@ -19,6 +23,7 @@ import tomllib
 from collections.abc import Sequence
 from pathlib import Path
 
+from devkit_core import changelog
 from devkit_core.facts import DkError, Layout
 
 
@@ -122,8 +127,14 @@ def main(layout: Layout, objects: Sequence[str] = ()) -> int:
         argv = command(layout, tag, target)
         code = subprocess.run(argv, check=False, cwd=layout.facts.root).returncode
         failed = failed or code
+    if not failed:
+        return 0
     bump = major_bump(project, tag)
-    if failed and bump:
+    if bump:
         print(f"api-check: {bump} is a major above {tag}, so these breaks are allowed")
+        return 0
+    declared = changelog.declared_break(layout, tag)
+    if declared:
+        print(f"api-check: {declared} declares these breaks, so they are allowed")
         return 0
     return failed

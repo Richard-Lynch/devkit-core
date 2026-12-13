@@ -536,6 +536,101 @@ def test_api_check_fails_a_break_without_a_version(
     assert main(["python", "api-check", "--root", str(repo)]) == 1
 
 
+@pytest.mark.parametrize("kind", ["breaking", "removed"])
+def test_api_check_lets_a_break_through_with_a_declaring_fragment(
+    repo: Path,
+    put: Writer,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    kind: str,
+) -> None:
+    """A PR declares its break with a fragment; the version moves only in the release PR."""
+    tagged(repo, put, "0.4.0", "v0.4.0")
+    put("python/changelog.d/README.md", "kept\n")
+    put("python/changelog.d/other.added.md", "A new command.\n")
+    put(f"python/changelog.d/new-default.{kind}.md", "`backend` defaults to tmux.\n")
+    calls = griffe_stub(repo, monkeypatch)
+    assert main(["python", "api-check", "--root", str(repo)]) == 0
+    assert len(calls) == 1  # griffe still ran and listed the breaks
+    assert capsys.readouterr().out == (
+        f"api-check: {PACKAGE} against v0.4.0\napi-check: python/changelog.d/new-default.{kind}.md "
+        "declares these breaks, so they are allowed\n"
+    )
+
+
+@pytest.mark.parametrize(
+    "fragments",
+    [{}, {"README.md": "kept\n"}, {"x.added.md": "y\n", "x.notes.md": "Breaking, really.\n"}],
+    ids=["no-directory", "no-fragment", "not-breaking"],
+)
+def test_api_check_fails_a_break_no_fragment_declares(
+    repo: Path, put: Writer, monkeypatch: pytest.MonkeyPatch, fragments: dict[str, str]
+) -> None:
+    tagged(repo, put, "0.4.0", "v0.4.0")
+    for name, text in fragments.items():
+        put(f"python/changelog.d/{name}", text)
+    griffe_stub(repo, monkeypatch)
+    assert main(["python", "api-check", "--root", str(repo)]) == 1
+
+
+def test_api_check_reports_a_misnamed_fragment_on_a_break(
+    repo: Path, put: Writer, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    tagged(repo, put, "0.4.0", "v0.4.0")
+    put("python/changelog.d/oops.major.md", "x\n")
+    griffe_stub(repo, monkeypatch)
+    assert main(["python", "api-check", "--root", str(repo)]) == 1
+    assert "python/changelog.d/oops.major.md: a fragment is named" in capsys.readouterr().err
+
+
+def prepared(put: Writer, version: str, group: str) -> None:
+    """The release PR: `dk release prepare` set ``version`` and wrote its CHANGELOG section."""
+    put("python/pyproject.toml", f'[project]\nversion = "{version}"\n')
+    put("python/changelog.d/README.md", "kept\n")
+    put(
+        "python/CHANGELOG.md",
+        f"# Changelog\n\n## [{version}] - 2026-12-13\n\n### {group}\n\n- x (#9)\n\n"
+        "## [0.4.0] - 2026-12-01\n\n### Breaking\n\n- older (#1)\n",
+    )
+
+
+def test_api_check_passes_a_0x_release_pr_that_prepared_a_break(
+    repo: Path, put: Writer, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """While 0.x, `prepare` makes a breaking fragment a minor and moves it into the CHANGELOG."""
+    tagged(repo, put, "0.4.0", "v0.4.0")
+    prepared(put, "0.5.0", "Breaking")
+    griffe_stub(repo, monkeypatch)
+    assert main(["python", "api-check", "--root", str(repo)]) == 0
+    assert capsys.readouterr().out.endswith(
+        "api-check: python/CHANGELOG.md [0.5.0] declares these breaks, so they are allowed\n"
+    )
+
+
+@pytest.mark.parametrize(
+    ("version", "group"),
+    [("0.5.0", "Added"), ("0.4.0", "Breaking"), ("0.3.0", "Breaking")],
+    ids=["no-breaking-group", "the-tags-own-section", "behind-the-tag"],
+)
+def test_api_check_fails_a_release_pr_that_declared_no_break(
+    repo: Path, put: Writer, monkeypatch: pytest.MonkeyPatch, version: str, group: str
+) -> None:
+    tagged(repo, put, "0.4.0", "v0.4.0")
+    prepared(put, version, group)
+    griffe_stub(repo, monkeypatch)
+    assert main(["python", "api-check", "--root", str(repo)]) == 1
+
+
+def test_api_check_ignores_declarations_when_nothing_broke(
+    repo: Path, put: Writer, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    tagged(repo, put, "0.4.0", "v0.4.0")
+    put("python/changelog.d/x.breaking.md", "y\n")
+    griffe_stub(repo, monkeypatch, 0)
+    assert main(["python", "api-check", "--root", str(repo)]) == 0
+    assert capsys.readouterr().out == f"api-check: {PACKAGE} against v0.4.0\n"
+
+
 def test_dks_own_api_is_its_entry_point() -> None:
     """The policy `make api-check` relies on: in devkit_core.cli only `main` is public."""
     assert cli.__all__ == ["main"]
