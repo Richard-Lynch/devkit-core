@@ -647,7 +647,7 @@ def github(
     asked: list[str] = []
 
     def gh(root: Path, *args: str) -> str:
-        assert args[:2] == ("api", "--paginate"), args
+        assert args[:2] == ("api", "--paginate"), args  # GitHub answers 30 a page without it
         assert args[-2] == "--jq", args
         sha = args[2].split("/")[-2]
         asked.append(sha)
@@ -806,3 +806,33 @@ def test_gate_detached_outside_ci_keeps_the_local_rules(
     else:
         monkeypatch.setattr(release, "gh", lambda *args: pytest.fail(str(args)))
     assert gate(work) == 1  # the merge-base rules: a shipped change with no fragment
+
+
+@pytest.mark.usefixtures("in_ci")
+def test_gate_in_ci_refuses_a_shallow_checkout(
+    work: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """actions/checkout's default depth 1: the merge commit shows no parents, so it would pass."""
+    merge_checkout(work)
+    git(work, "push", "--quiet", "origin", "HEAD:refs/pull/1/merge")
+    shallow = tmp_path / "shallow"
+    origin = tmp_path / "origin.git"
+    git(tmp_path, "clone", "--quiet", "--depth=1", f"file://{origin}", str(shallow))
+    git(shallow, "fetch", "--quiet", "--depth=1", "origin", "refs/pull/1/merge")
+    git(shallow, "switch", "--quiet", "--detach", "FETCH_HEAD")
+    github(shallow, monkeypatch, {})
+    assert gate(shallow) == 1
+    assert "fetch-depth: 0" in capsys.readouterr().err
+
+
+@pytest.mark.usefixtures("in_ci")
+def test_gate_in_ci_passes_a_pushed_merge_commit(
+    work: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """A merge commit on a branch (a push, not a pull request's checkout) is not a pull request."""
+    merge_checkout(work)
+    git(work, "push", "--quiet", "origin", "HEAD:main")
+    git(work, "fetch", "--quiet", "origin")
+    github(work, monkeypatch, {})
+    assert gate(work) == 0
+    assert "not a pull request" in capsys.readouterr().out

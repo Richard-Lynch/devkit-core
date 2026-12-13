@@ -584,13 +584,22 @@ def lookup(root: Path) -> Pull | None:
     HEAD itself is asked first; when no pull request heads it and it is a merge commit (Actions
     checks out a pull request's merge with its base), its second parent is. Two pull requests from
     one head are told apart by the base the merge was made with, else refused. Found none: in CI
-    (`CI`, which devcontainer jobs forward) a merge commit is a pull request's checkout, so that
-    fails closed, and another commit (a push) is not a pull request; outside CI the local rules
-    apply (None, as when origin is not on GitHub).
+    (`CI`, which devcontainer jobs forward) a merge commit on no branch is a pull request's
+    checkout, so that fails closed; a commit on a branch (a push, a merge commit's too) is not a
+    pull request. Outside CI the local rules apply (None, as when origin is not on GitHub). In CI a
+    shallow clone is refused: it hides a merge commit's parents.
 
     Raises:
-        DkError: gh failed, the pull request is ambiguous, or CI's merge commit has none.
+        DkError: gh failed, the pull request is ambiguous, CI's merge commit has none, or CI's
+            clone is shallow.
     """
+    ci = bool(os.environ.get("CI"))  # ruff: ignore[banned-api] CI's own variable; dk has no Settings
+    if ci and git(root, "rev-parse", "--is-shallow-repository").strip() == "true":
+        msg = (
+            "a shallow checkout hides whether HEAD is a pull request's merge commit: check out "
+            "with fetch-depth: 0"
+        )
+        raise DkError(msg)
     repo = selfpins.slug(root)
     if repo is None:
         return None
@@ -606,9 +615,9 @@ def lookup(root: Path) -> Pull | None:
         raise DkError(msg)
     if found:
         return from_api(found[0])
-    if not os.environ.get("CI"):  # ruff: ignore[banned-api] CI's own variable; dk has no Settings
+    if not ci:
         return None
-    if parents[1:]:
+    if parents[1:] and not git(root, "branch", "--remotes", "--contains", commit).strip():
         msg = (
             f"HEAD ({commit[:12]}) is a merge commit in CI, as a pull request's checkout is, but "
             f"no open pull request heads it or {parents[1][:12]}: rerun once GitHub has the "

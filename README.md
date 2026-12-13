@@ -127,7 +127,9 @@ runner). From a detached checkout with no event, `check-fragments` asks GitHub t
 job's `GH_TOKEN`, every page) for the open pull request whose head is HEAD, else, when HEAD is a
 merge commit (Actions' checkout of a pull request), its second parent; two from one head are told
 apart by the merge's first parent, else refused. Found none: in CI (`CI`, which the job forwards) a
-merge commit fails closed and any other commit (a push) is not a pull request; outside CI, or with
+merge commit on no branch fails closed, and a commit on a branch (a push, a merge commit's too) is
+not a pull request; in CI a shallow clone is refused (`fetch-depth: 0`), since it hides a merge
+commit's parents; outside CI, or with
 an origin not on GitHub, the local rules apply. A head in another repository (a fork) gets no
 `release/*` exemption, from the event or from the API.
 
