@@ -38,6 +38,8 @@ from devkit_core.facts import DkError, Layout
 BREAK = re.compile(r"(?P<file>\S+\.py):\d+: (?P<object>\S+):")
 PARAMETER = re.compile(r"\(.*\)$")
 ANSI = re.compile(r"\x1b\[[0-9;]*m")
+# griffe's log lines: "%(levelname)-10s %(message)s"
+LOG = re.compile(r"(DEBUG|INFO|WARNING|ERROR|CRITICAL) +\S")
 
 
 def last_tag(root: Path) -> str | None:
@@ -115,29 +117,47 @@ def version_of(project: dict[str, object]) -> release.Semver | None:
     return release.parse_semver(f"v{version}") if isinstance(version, str) else None
 
 
-def broken(layout: Layout, output: str) -> list[str]:
+def broken(layout: Layout, output: str) -> list[str] | None:
     """The dotted paths of the objects griffe's verbose output reports broken.
 
-    Each break starts with ``<file>:<line>: <object>:``, the file relative to the repo root and the
-    object relative to its module (``<module>`` for the module itself, ``(param)`` for a parameter).
+    Each break is a block ending in a blank line, starting with ``<file>:<line>: <object>:``: the
+    file relative to the repo root, the object relative to its module (``<module>`` for the module
+    itself, ``(param)`` for a parameter). griffe's log lines (``WARNING   ...``) are skipped.
+
+    None when no block does (griffe failed for another reason, e.g. it could not load the package).
+
+    Raises:
+        DkError: some blocks are breaks and another is not: an unread break must not pass unseen.
     """
     prefix = f"{layout.rel(layout.src)}/"
     found: list[str] = []
-    for line in ANSI.sub("", output).splitlines():
-        head = BREAK.fullmatch(line)
+    unread: list[str] = []
+    lines = [line for line in ANSI.sub("", output).splitlines() if not LOG.match(line)]
+    for block in "\n".join(lines).split("\n\n"):
+        first = block.strip("\n").partition("\n")[0]
+        if not first:
+            continue
+        head = BREAK.fullmatch(first)
         if head is None:
+            unread.append(first)
             continue
         module = head["file"].removeprefix(prefix).removesuffix(".py").removesuffix("/__init__")
         member = PARAMETER.sub("", head["object"])
         dotted = module.replace("/", ".") + ("" if member == "<module>" else f".{member}")
         if dotted not in found:
             found.append(dotted)
-    return found
+    if found and unread:
+        msg = (
+            f"api-check: griffe reported {unread[0]!r}, which is not a break dk can read "
+            "(`<file>:<line>: <object>:`), so this check cannot pass: report it on devkit-core"
+        )
+        raise DkError(msg)
+    return found or None
 
 
 def names(text: str, dotted: str) -> bool:
     """Whether ``text`` names ``dotted`` (not a longer path that starts with it)."""
-    return re.search(rf"(?<![\w.]){re.escape(dotted)}(?!\.?\w)", text) is not None
+    return re.search(rf"(?<![\w.-]){re.escape(dotted)}(?!\.?[\w-])", text) is not None
 
 
 def command(layout: Layout, tag: str, target: str | None = None) -> list[str]:
@@ -145,6 +165,36 @@ def command(layout: Layout, tag: str, target: str | None = None) -> list[str]:
     search = layout.rel(layout.src)
     uv = ["uv", "run", "--project", str(layout.stack)]
     return [*uv, "griffe", "check", target, "--search", search, "--against", tag, "--verbose"]
+
+
+def run(layout: Layout, targets: Sequence[str], tag: str) -> list[str] | int:
+    """Griffe on each target against ``tag``, its report shown: the broken objects' dotted paths.
+
+    An exit code instead when griffe failed without reporting a break.
+
+    Raises:
+        DkError: a break in griffe's report that dk cannot read.
+    """
+    breaks: list[str] = []
+    for target in targets:
+        print(f"api-check: {target} against {tag}", flush=True)
+        result = subprocess.run(
+            command(layout, tag, target),
+            check=False,
+            cwd=layout.facts.root,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            text=True,
+        )
+        output = result.stdout or ""
+        sys.stdout.write(output)
+        if not result.returncode:
+            continue
+        found = broken(layout, output)
+        if found is None:
+            return result.returncode  # griffe failed without a break: not something to declare
+        breaks += [b for b in found if b not in breaks]
+    return breaks
 
 
 def main(layout: Layout, objects: Sequence[str] = ()) -> int:
@@ -160,24 +210,9 @@ def main(layout: Layout, objects: Sequence[str] = ()) -> int:
     if tag is None:
         print("api-check: no release tag yet, so no API to break")
         return 0
-    breaks: list[str] = []
-    for target in targets:
-        print(f"api-check: {target} against {tag}", flush=True)
-        argv = command(layout, tag, target)
-        result = subprocess.run(
-            argv,
-            check=False,
-            cwd=layout.facts.root,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.STDOUT,
-            text=True,
-        )
-        output = result.stdout or ""
-        sys.stdout.write(output)
-        found = broken(layout, output)
-        if result.returncode and not found:
-            return result.returncode  # griffe failed without a break: not something to declare
-        breaks += [b for b in found if b not in breaks]
+    breaks = run(layout, targets, tag)
+    if isinstance(breaks, int):
+        return breaks
     if not breaks:
         return 0
     version, ours = version_of(project), release.parse_semver(tag)

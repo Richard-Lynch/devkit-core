@@ -523,6 +523,27 @@ def test_api_check_reads_the_broken_objects_from_griffe(layout: Layout) -> None:
     ]
 
 
+def test_api_check_skips_griffe_log_lines(layout: Layout) -> None:
+    output = "WARNING    griffe: could not resolve x\n" + CLI_BREAK + "INFO       done\n"
+    assert api_check.broken(layout, output) == [f"{PACKAGE}.cli.main"]
+
+
+def test_api_check_fails_closed_on_a_break_it_cannot_read(
+    repo: Path, put: Writer, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """A declared break next to one dk cannot read must not pass (re-review of #26)."""
+    tagged(repo, put, "0.4.0", "v0.4.0")
+    put("python/changelog.d/argv.breaking.md", f"`{PACKAGE}.cli.main` takes no argv.\n")
+    griffe_stub(
+        repo, monkeypatch, CLI_BREAK + "C:\\odd path.py:3: thing:\nPublic object was removed\n"
+    )
+    assert main(["python", "api-check", "--root", str(repo)]) == 1
+    assert capsys.readouterr().err == (
+        "dk: api-check: griffe reported 'C:\\\\odd path.py:3: thing:', which is not a break dk can "
+        "read (`<file>:<line>: <object>:`), so this check cannot pass: report it on devkit-core\n"
+    )
+
+
 @pytest.mark.parametrize(
     ("text", "named"),
     [
@@ -533,6 +554,8 @@ def test_api_check_reads_the_broken_objects_from_griffe(layout: Layout) -> None:
         ("Removed pkg.mod.func.inner.", False),
         ("Removed xpkg.mod.func.", False),
         ("Removed mod.func.", False),
+        ("Removed other-pkg.mod.func.", False),
+        ("Removed pkg.mod.func-like.", False),
     ],
 )
 def test_api_check_names_only_the_whole_path(text: str, named: bool) -> None:
