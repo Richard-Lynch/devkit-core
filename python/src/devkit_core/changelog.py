@@ -197,36 +197,36 @@ def collect(layout: Layout, tree: Tree) -> list[Fragment] | None:
     return out
 
 
-def declared_break(layout: Layout, tag: str) -> str | None:
-    """What declares a public-API break since ``tag`` (`dk python api-check`), or None.
+def declarations(
+    layout: Layout, version: release.Semver | None, tag: release.Semver | None
+) -> list[tuple[str, str]]:
+    """What declares public-API breaks since ``tag`` (`dk python api-check`): (source, text) pairs.
 
-    An unreleased fragment of a major type (breaking, removed): every fragment in the tree is one
-    since the last release, which deleted the ones before. Or, on the release PR, the prepared
-    version's CHANGELOG section when it is above ``tag`` and has a Breaking or Removed group:
-    `prepare` moved the fragments there, and bumped only the minor while 0.x.
+    Each unreleased fragment of a major type (breaking, removed): every fragment in the working
+    tree is one since the last release, which deleted the ones before. And, on a 0.x release PR
+    (``version`` above a 0.x ``tag``), the Breaking and Removed groups of the prepared version's
+    CHANGELOG section: `prepare` moved the fragments there and bumped only the minor. A 1.x release
+    bumps the major, which declares every break by itself.
 
     Raises:
         DkError: a misnamed, empty or symlinked fragment.
     """
     tree = Tree(layout.facts.root)
-    for fragment in collect(layout, tree) or []:
-        if fragment.kind in MAJOR:
-            return fragment.rel
-    version = project_of(tree.read(stack_rel(layout, "pyproject.toml"))).get("version")
-    ours = f"v{version}"
-    if not (release.VERSION.fullmatch(ours) and release.VERSION.fullmatch(tag)):
-        return None
-    if release.semver(ours) <= release.semver(tag):
-        return None
+    found = [(f.rel, f.body) for f in collect(layout, tree) or [] if f.kind in MAJOR]
+    if version is None or tag is None or tag[0] != 0 or version <= tag:
+        return found
     path = python_release.changelog(layout)
+    wanted = ".".join(map(str, version))
     try:
-        section = python_release.notes(path.read_text() if path.is_file() else "", str(version))
+        section = python_release.notes(path.read_text() if path.is_file() else "", wanted)
     except DkError:
-        return None
-    titles = "|".join(GROUPS[kind] for kind in sorted(MAJOR))
-    if re.search(rf"^### ({titles})\s*$", section, re.MULTILINE):
-        return f"{layout.rel(path)} [{version}]"
-    return None
+        return found
+    titles = {GROUPS[kind] for kind in MAJOR}
+    for group in re.split(r"^(?=### )", section, flags=re.MULTILINE):
+        title, _, body = group.partition("\n")
+        if title.removeprefix("### ").strip() in titles:
+            found.append((f"{layout.rel(path)} [{wanted}] {title.strip()}", body))
+    return found
 
 
 def pr_number(root: Path, rev: str, rel: str) -> int | None:

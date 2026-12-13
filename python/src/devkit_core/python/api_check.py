@@ -1,10 +1,18 @@
 """`dk python api-check`: fail on a breaking public-API change since the last release tag (griffe).
 
 Compares the package with the newest `v*` tag. With no tag yet there is nothing to break, and it
-says so. A deliberate break is declared; griffe still lists the breaks, but the check passes. It is
-declared by `[project].version` with a major above the tag's, or by an unreleased `breaking` or
-`removed` changelog fragment (on the release PR, by the prepared version's CHANGELOG section with
-that group: `dk release prepare` bumps only the minor while 0.x).
+says so. A deliberate break is declared; griffe still lists the breaks, but the check passes. A
+version whose major is above the tag's (`[project].version`) declares every break. Otherwise each
+break must be named, by the dotted path of the object griffe reports (`pkg.mod.Class.method`, its
+module from the file griffe names), in an unreleased `breaking` or `removed` changelog fragment,
+or, on a 0.x release PR, in the Breaking or Removed group of the prepared version's CHANGELOG
+section (`dk release prepare` moved the fragments there and bumped only the minor). A failure lists
+the breaks nothing names. griffe failing without listing a break (it could not load the package)
+always fails.
+
+Fragments are read from the working tree, so a local untracked fragment counts here and not in CI.
+On 0.x, between merging the release PR and pushing its tag, main still passes on the CHANGELOG
+section; once tagged, the check compares with the new tag.
 
 griffe runs from the project's venv (`uv run --project <stack>`), since dk itself is stdlib only,
 with the repo root as its working directory: griffe resolves `--search` against a checkout of the
@@ -19,12 +27,17 @@ against the tag. They must be modules: griffe passes a function path unchecked.
 
 import re
 import subprocess
+import sys
 import tomllib
 from collections.abc import Sequence
 from pathlib import Path
 
-from devkit_core import changelog
+from devkit_core import changelog, release
 from devkit_core.facts import DkError, Layout
+
+BREAK = re.compile(r"(?P<file>\S+\.py):\d+: (?P<object>\S+):")
+PARAMETER = re.compile(r"\(.*\)$")
+ANSI = re.compile(r"\x1b\[[0-9;]*m")
 
 
 def last_tag(root: Path) -> str | None:
@@ -65,10 +78,10 @@ def configured(layout: Layout, project: dict[str, object]) -> list[str]:
     api = devkit.get("api") if isinstance(devkit, dict) else None
     if api is None:
         return []
-    if not isinstance(api, list) or not all(isinstance(item, str) for item in api):
+    if not isinstance(api, list) or not api or not all(isinstance(item, str) for item in api):
         msg = (
-            f"{layout.rel(layout.stack / 'pyproject.toml')}: [tool.devkit] api must be a list of "
-            f'module names, e.g. ["{layout.facts.require_package()}.cli"], got {api!r}'
+            f"{layout.rel(layout.stack / 'pyproject.toml')}: [tool.devkit] api must be a non-empty "
+            f'list of module names, e.g. ["{layout.facts.require_package()}.cli"], got {api!r}'
         )
         raise DkError(msg)
     return [str(item) for item in api]
@@ -95,15 +108,36 @@ def scope(layout: Layout, objects: Sequence[str]) -> list[str]:
     return list(objects) or [package]
 
 
-def major_bump(project: dict[str, object], tag: str) -> str | None:
-    """``[project].version`` when its major is above ``tag``'s: a break is then intended."""
+def version_of(project: dict[str, object]) -> release.Semver | None:
+    """``[project].version`` as numbers, None when it is absent or not MAJOR.MINOR.PATCH."""
     table = project.get("project")
     version = table.get("version") if isinstance(table, dict) else None
-    ours = re.match(r"(\d+)\.", version) if isinstance(version, str) else None
-    theirs = re.match(r"v(\d+)\.", tag)
-    if ours and theirs and int(ours[1]) > int(theirs[1]):
-        return str(version)
-    return None
+    return release.parse_semver(f"v{version}") if isinstance(version, str) else None
+
+
+def broken(layout: Layout, output: str) -> list[str]:
+    """The dotted paths of the objects griffe's verbose output reports broken.
+
+    Each break starts with ``<file>:<line>: <object>:``, the file relative to the repo root and the
+    object relative to its module (``<module>`` for the module itself, ``(param)`` for a parameter).
+    """
+    prefix = f"{layout.rel(layout.src)}/"
+    found: list[str] = []
+    for line in ANSI.sub("", output).splitlines():
+        head = BREAK.fullmatch(line)
+        if head is None:
+            continue
+        module = head["file"].removeprefix(prefix).removesuffix(".py").removesuffix("/__init__")
+        member = PARAMETER.sub("", head["object"])
+        dotted = module.replace("/", ".") + ("" if member == "<module>" else f".{member}")
+        if dotted not in found:
+            found.append(dotted)
+    return found
+
+
+def names(text: str, dotted: str) -> bool:
+    """Whether ``text`` names ``dotted`` (not a longer path that starts with it)."""
+    return re.search(rf"(?<![\w.]){re.escape(dotted)}(?!\.?\w)", text) is not None
 
 
 def command(layout: Layout, tag: str, target: str | None = None) -> list[str]:
@@ -114,6 +148,11 @@ def command(layout: Layout, tag: str, target: str | None = None) -> list[str]:
 
 
 def main(layout: Layout, objects: Sequence[str] = ()) -> int:
+    """Run griffe on each target; pass breaks a major bump or a changelog entry declares.
+
+    Raises:
+        DkError: a break nothing declares (with a fragment problem found on the way).
+    """
     project = pyproject(layout)
     # first: a repo without a package has no API to check
     targets = scope(layout, list(objects) or configured(layout, project))
@@ -121,20 +160,46 @@ def main(layout: Layout, objects: Sequence[str] = ()) -> int:
     if tag is None:
         print("api-check: no release tag yet, so no API to break")
         return 0
-    failed = 0
+    breaks: list[str] = []
     for target in targets:
-        print(f"api-check: {target} against {tag}")
+        print(f"api-check: {target} against {tag}", flush=True)
         argv = command(layout, tag, target)
-        code = subprocess.run(argv, check=False, cwd=layout.facts.root).returncode
-        failed = failed or code
-    if not failed:
+        result = subprocess.run(
+            argv,
+            check=False,
+            cwd=layout.facts.root,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            text=True,
+        )
+        output = result.stdout or ""
+        sys.stdout.write(output)
+        found = broken(layout, output)
+        if result.returncode and not found:
+            return result.returncode  # griffe failed without a break: not something to declare
+        breaks += [b for b in found if b not in breaks]
+    if not breaks:
         return 0
-    bump = major_bump(project, tag)
-    if bump:
+    version, ours = version_of(project), release.parse_semver(tag)
+    if version and ours and version[0] > ours[0]:
+        bump = ".".join(map(str, version))
         print(f"api-check: {bump} is a major above {tag}, so these breaks are allowed")
         return 0
-    declared = changelog.declared_break(layout, tag)
-    if declared:
-        print(f"api-check: {declared} declares these breaks, so they are allowed")
+    try:
+        declared, problem = changelog.declarations(layout, version, ours), ""
+    except DkError as error:
+        declared, problem = [], f"\n{error}"
+    missing: list[str] = []
+    for dotted in breaks:
+        sources = [source for source, text in declared if names(text, dotted)]
+        if sources:
+            print(f"api-check: {dotted}: declared in {sources[0]}")
+        else:
+            missing.append(dotted)
+    if not missing:
         return 0
-    return failed
+    msg = (
+        f"api-check: breaks no breaking or removed fragment names: {', '.join(missing)}: name each "
+        "in one (`dk release fragment breaking TEXT`), or bump the major"
+    )
+    raise DkError(msg + problem)
