@@ -4,6 +4,34 @@ Releasing is merging a PR that bumps `[project].version` and adds its section he
 merge commit `v<version>` (git tags only; no PyPI).
 Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions: [SemVer](https://semver.org).
 
+## [Unreleased]
+
+### Added
+
+- `dk repo checks [--json]`: every status check an active branch ruleset in `.github/rulesets/`
+  requires, with the ruleset, the workflow that produces it and the make target to run it locally
+  (`make test-on PYTHON=3.13`). Offline; `--json` is for tools such as the repo-gate skill
+  (template-core#116).
+- A "Required checks" table in REPO.md between `<!-- dk:checks -->` and `<!-- /dk:checks -->`,
+  written by `dk docs index` (`make docs-index`). `dk docs check` (`make lint`) fails while it is
+  stale or missing; `dk docs index` adds it, under `## Required checks` after the index, to a
+  REPO.md that has no markers yet.
+- `dk repo check --rulesets-only`: compares only each ruleset's `enforcement`, `conditions` and
+  `rules`, which a read-only `GITHUB_TOKEN` can read, so CI can run it. A difference names the
+  ruleset and field and says "run `make repo-apply` on the host".
+- `dk repo check --contexts`: fails, naming each required check that never reported on the default
+  branch's newest commit (a job or matrix renamed in its workflow but not in the ruleset, which
+  leaves every PR waiting). Only check runs from the ruleset's `integration_id` count.
+- If GitHub refuses one of their reads with a 403 or 404, either flag fails, naming the endpoint
+  and the status, and says a private repo may need a GitHub App token (template-core#115). Proven
+  only on public repos: there a `GITHUB_TOKEN` with `permissions: {}` reads the rulesets (without
+  `bypass_actors`) and the check runs.
+
+### Changed
+
+- A repo whose REPO.md has no `dk:checks` markers fails `make lint` until `make docs-index` adds
+  them.
+
 ## [0.7.1]
 
 ### Fixed

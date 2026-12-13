@@ -40,8 +40,10 @@ or at the repo root as before template-core v2). Errors are one line on stderr, 
 | ---------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `dk help MAKEFILE...`                          | list the make targets documented with `## ` (`make help`), under a usage line naming the variables their recipes read                                                                                                                                               |
 | `dk repo check` / `apply`                      | compare / apply `.github/rulesets/*.json` (one ruleset per file; GitHub layers them) and `.github/repo-settings.json` (settings, environments, pages, `labels`: created or updated, never deleted); only declared fields count as drift, but a live ruleset no file declares is deleted. Needs an admin `gh`, so it runs on the host |
-| `dk docs check`                                | REPO.md, every PURPOSE.md and MODULE.md valid; `committed: false` dirs gitignored but for their PURPOSE.md; REPO.md `stacks` = the answers'; the index fresh                                            |
-| `dk docs index`                                | rewrite REPO.md's generated index (`make docs-index`)                                                                                                                                                   |
+| `dk repo check --rulesets-only` / `--contexts` | only the read-only parts, which CI's `GITHUB_TOKEN` can run: `--rulesets-only` compares each ruleset's `enforcement`, `conditions` and `rules` (not `bypass_actors`, which GitHub shows admins only) and on a difference names the ruleset and field and says "run `make repo-apply` on the host"; `--contexts` fails, naming each required check that never reported on the default branch's newest commit (a job or matrix renamed without its ruleset). Give both flags for both (the weekly drift job) |
+| `dk repo checks [--json]`                      | offline: every status check an active branch ruleset requires, with its ruleset, the workflow that produces it (the caller job before the context's first ` / `) and the make target the context names (`make check-core`, `make test-on PYTHON=3.13`); `--json` for tools (the repo-gate skill) |
+| `dk docs check`                                | REPO.md, every PURPOSE.md and MODULE.md valid; `committed: false` dirs gitignored but for their PURPOSE.md; REPO.md `stacks` = the answers'; the index and the required-checks table fresh           |
+| `dk docs index`                                | rewrite REPO.md's generated index and required-checks table, adding the table (under `## Required checks`, after the index) to a REPO.md without its markers (`make docs-index`)                      |
 | `dk docs schema repo\|purpose\|module`         | print a schema, e.g. for check-jsonschema in CI                                                                                                                                                         |
 | `dk deps show`                                 | each module's declared and actual dependencies (`make deps`)                                                                                                                                            |
 | `dk deps check [--module M]`                   | fail on a stale `depends_on` or a forbidden import, with file:line and the fix                                                                                                                          |
@@ -156,6 +158,9 @@ stdlib validator, and its tests cross-check every case against check-jsonschema:
 
 REPO.md holds the generated index between `<!-- dk:index:start -->` and `<!-- dk:index:end -->`:
 every directory with its PURPOSE.md `purpose`, every module with its summary and `depends_on`.
+Between `<!-- dk:checks -->` and `<!-- /dk:checks -->` it holds the required-checks table (`dk repo
+checks` as Markdown), ending "Any other job is optional; a skipped optional job is not missing
+evidence."
 
 ## Design notes
 
