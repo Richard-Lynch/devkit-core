@@ -49,6 +49,10 @@ def test_no_command_is_a_usage_error(capsys: pytest.CaptureFixture[str]) -> None
         ["python", "release", "status"],
         ["release", "classify", "--rules", "r.json", "--base", "v1.0.0"],
         ["release", "tag", "v1.0.0", "--dry-run"],
+        ["release", "fragment", "fixed", "text", "--slug", "s"],
+        ["release", "prepare", "--notes", "n.md", "--dry-run"],
+        ["release", "pr", "--lock", "uv lock", "--dry-run"],
+        ["release", "check-fragments", "--base", "main", "--no-changelog"],
         ["template-why", "Makefile", "README.md"],
         ["friction", "draft.md", "--dry-run", "--no-search"],
     ],
@@ -59,7 +63,7 @@ def test_every_command_parses_to_a_handler(argv: list[str]) -> None:
 
 
 def test_every_handler_has_a_command() -> None:
-    assert len(HANDLERS) == 20
+    assert len(HANDLERS) == 24
 
 
 def test_root_defaults_to_the_git_checkout(

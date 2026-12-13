@@ -55,6 +55,10 @@ or at the repo root as before template-core v2). Errors are one line on stderr, 
 | `dk python release status\|notes`              | release facts for CI: version + released?, the CHANGELOG section (`python/CHANGELOG.md` if present, else the root's)                                                                                                                                        |
 | `dk release classify [--rules F] [--base REF]` | the diff since the last tag: `pin-bump-only` (exit 0, auto-tag), `shipped-surface` (1, manual release), `template-update-only` / `none` (2, refuse)                                                     |
 | `dk release tag VERSION [--dry-run]`          | on the host (`make release`): refuse unless on a clean `main` at `origin/main`, every CI run on HEAD succeeded (`gh run list`), VERSION is `vX.Y.Z` above the newest `v*` tag, a `shipped` path changed since it, `[project].version` (if any) matches, and a deleted `shipped` path comes with a major bump; then push the annotated tag (a repo whose workflows pin themselves by commit first gets a PR repinning them, and tags on the run after it merges); releasing template-core then comments "fixed in VERSION" on each `friction` issue closed since the previous tag |
+| `dk release fragment TYPE TEXT [--slug S]`    | write the changelog fragment `<stack>/changelog.d/<slug>.<type>.md` (TYPE `breaking\|added\|changed\|deprecated\|removed\|fixed\|security\|notes`; slug: the branch's last part) |
+| `dk release prepare [--notes F] [--dry-run]`  | collect the fragments into the next release: bump the newest `v*` tag by the strongest type, write the CHANGELOG section with each fragment's PR, the notes into the notes file, set `[project].version`, delete the fragments (file work only; [Changelog fragments](#changelog-fragments)) |
+| `dk release pr [--lock CMD] [--notes F] [--dry-run]` | on the host (`make release-pr`): rebuild `release/next` from `origin/main` (never a rebase), prepare, run the lock refresh, commit, force-push, open or update the one release PR, switch back. `--dry-run` reads origin/main and writes nothing |
+| `dk release check-fragments [--base REF] [--no-changelog]` | the PR gate: outside `release/*`, fail on a `[project].version` or CHANGELOG version-heading change, and on a shipped change without a fragment unless the PR is labelled `no-changelog` |
 | `dk template-why FILE...`                     | per file: its owner (`owned`/`seeded` from its header marker; `example` for the hello module; `owned` for a headerless file the template renders at the answers' `_commit`, rendered by copier into a temp dir; else `project`), its layer (its top directory when a stack, else `core`), the template version, and whether an owned file is edited locally (an update will conflict). Offline; without copier it answers from the markers and says the render was skipped |
 | `dk friction DRAFT.md [--dry-run] [--no-search]` | on the host: file a friction draft (`# title`, `## What happened`, `## Expected`, `## Workaround`, `## Paths`) in template-core with the label `friction`, adding the repo, `_commit`, stacks, kind, dk version and each path's `template-why` block; comment on the first open friction issue whose title has the draft's words instead of creating one. `--dry-run` prints the action and body; `--no-search` skips the duplicate search |
 
@@ -83,6 +87,38 @@ Rules live in `.github/release-rules.json` (this repo's is an example):
 Template-owned paths are claimed first, then pin-only changes, then shipped globs. Any error
 refuses (exit 2), so a broken rules file never tags. A repo releases only when what its consumers
 receive changes, so template updates never cascade into release cycles.
+
+### Changelog fragments
+
+A PR adds a fragment instead of editing CHANGELOG.md, so PRs merge in any order without
+conflicts, and one release PR collects them (template-core#117). Fragments live in
+`<stack>/changelog.d/` (`python/`; the root with `--layout flat`), and that directory existing
+(with a README.md, which is kept) switches the flow on; a repo without it is not checked.
+
+- `<slug>.<type>.md`: the body is the bullet's text. `breaking` (listed first, under Breaking) or
+  `removed` bumps the major (a minor while 0.x), `added` or `deprecated` the minor, `changed`,
+  `fixed` or `security` the patch. Each bullet gets the PR that added its file: `(#N)` at the end
+  of that commit's subject, as a squash merge writes it.
+- `<slug>.notes.md`: plain-language notes, written under `## X.Y.Z (DATE)` above the newest
+  section of the notes file: `--notes FILE`, else `<stack>/docs/release-notes.md` when it exists
+  (notes with neither fail).
+
+A fragment, or a file `prepare` writes, that is a symlink (or under one) is refused: a PR must not
+point the release at a file on the host. `pr` edits only this repo's open `release/next` PR (never
+a fork's branch of the same name), and only once GitHub shows it at the commit just pushed.
+
+The CHANGELOG is the stack's (`python/CHANGELOG.md`), else the root's; the section is
+`## [X.Y.Z] - DATE`. `prepare` refuses while `[project].version` is ahead of the newest tag: a
+prepared release must be tagged first. With no tag yet, the release is `[project].version` as is.
+
+`check-fragments` compares the working tree (untracked files included) with the base: in Actions,
+the pull request's base SHA from `GITHUB_EVENT_PATH` (fetched at depth 1 when the checkout lacks
+it), else the merge-base with `origin/main` (`--base` overrides). A `release/*` branch passes, and
+so does an event that is not a pull request. Shipped is `.github/release-rules.json`'s `shipped`
+less its `template_owned` when the file exists, else the stack's `src/**` and `pyproject.toml`; a
+`pyproject.toml` counts only when its `[project]` table, less `version`, changed (a dev-dependency
+bump needs no fragment). Notes alone are not a fragment. The `no-changelog` label skips the
+fragment rule only, and its workflow must rerun on `labeled`/`unlabeled` to see it.
 
 ## Frontmatter docs
 
@@ -162,6 +198,10 @@ code in `.github/`: `make repo-check`, `make repo-apply`.
 
 ## Release
 
-Bump `[project].version` in `python/pyproject.toml`, add its `python/CHANGELOG.md` section, merge, then tag the merge commit with
+Each PR that changes `python/src/**` or `python/pyproject.toml`'s `[project]` adds a fragment to
+`python/changelog.d/` ([Changelog fragments](#changelog-fragments)). To release, `make release-pr`
+(template-core's host target, `dk release pr` underneath) opens the PR that bumps
+`[project].version` and writes the `python/CHANGELOG.md` section from them; merge it, then tag the
+merge commit with
 `make release VERSION=vX.Y.Z` (dry run first: `ARGS=--dry-run`; the `release` skill drives it). The
 `version-tags` ruleset makes tags immutable. Consumers pin the tag's commit SHA.
