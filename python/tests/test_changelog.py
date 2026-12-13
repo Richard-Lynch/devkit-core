@@ -44,6 +44,7 @@ def commit(work: Path, message: str) -> None:
 def no_ci(monkeypatch: pytest.MonkeyPatch) -> None:
     """The gate's tests say for themselves whether they run in Actions."""
     monkeypatch.delenv("GITHUB_EVENT_PATH", raising=False)
+    monkeypatch.delenv("CI", raising=False)
     for var in ("GIT_AUTHOR", "GIT_COMMITTER"):
         monkeypatch.setenv(f"{var}_NAME", "t")
         monkeypatch.setenv(f"{var}_EMAIL", "t@example.com")
@@ -560,12 +561,25 @@ def pull_request(
     work: Path, head: str, labels: list[str], base_ref: str = "origin/main"
 ) -> dict[str, object]:
     base = git(work, "rev-parse", base_ref).strip()
+    return {"pull_request": api_pull(1, head, "", labels, base)}
+
+
+def api_pull(  # ruff: ignore[too-many-arguments] a pull request's fields, as GitHub's API spells them
+    number: int,
+    ref: str,
+    sha: str,
+    labels: list[str],
+    base: str,
+    *,
+    state: str = "open",
+    head_repo: str | None = "o/r",
+) -> dict[str, object]:
     return {
-        "pull_request": {
-            "head": {"ref": head},
-            "base": {"sha": base},
-            "labels": [{"name": name} for name in labels],
-        }
+        "number": number,
+        "state": state,
+        "labels": [{"name": name} for name in labels],
+        "head": {"ref": ref, "sha": sha, "repo": {"full_name": head_repo}},
+        "base": {"sha": base, "repo": {"full_name": "o/r"}},
     }
 
 
@@ -608,3 +622,217 @@ def test_gate_reports_a_broken_event(
     monkeypatch.setenv("GITHUB_EVENT_PATH", str(write(tmp_path / "e.json", "{")))
     assert gate(work) == 1
     assert "GITHUB_EVENT_PATH:" in capsys.readouterr().err
+
+
+def test_gate_in_ci_gives_a_forks_release_branch_no_exemption(
+    work: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    git(work, "switch", "--quiet", "--detach")
+    write(work / "python" / "pyproject.toml", pyproject("0.5.0"))
+    commit(work, "bump")
+    base = git(work, "rev-parse", "origin/main").strip()
+    fork = api_pull(1, "release/x", "", [], base, head_repo="fork/r")
+    ci_event(monkeypatch, tmp_path, {"pull_request": fork})
+    assert gate(work) == 1
+    ci_event(monkeypatch, tmp_path, pull_request(work, "release/x", []))
+    assert gate(work) == 0
+
+
+def github(
+    work: Path, monkeypatch: pytest.MonkeyPatch, pulls: dict[str, list[dict[str, object]]]
+) -> list[str]:
+    """origin on GitHub; `gh api --paginate .../commits/<sha>/pulls` answers ``pulls[sha]``, one
+    pull request per line as its --jq writes them. Returns the SHAs asked about."""
+    git(work, "remote", "set-url", "origin", "https://github.com/o/r.git")
+    asked: list[str] = []
+
+    def gh(root: Path, *args: str) -> str:
+        assert args[:2] == ("api", "--paginate"), args  # GitHub answers 30 a page without it
+        assert args[-2] == "--jq", args
+        sha = args[2].split("/")[-2]
+        asked.append(sha)
+        return "".join(json.dumps(pull) + "\n" for pull in pulls.get(sha, []))
+
+    monkeypatch.setattr(release, "gh", gh)
+    return asked
+
+
+def merge_checkout(work: Path) -> tuple[str, str]:
+    """Actions' checkout of a pull request: its merge with main, detached. (head, main)."""
+    git(work, "switch", "--quiet", "-c", "feat/y")
+    write(work / "python" / "src" / "demo_proj" / "a.py", "x = 2\n")
+    commit(work, "change")
+    head = git(work, "rev-parse", "HEAD").strip()
+    git(work, "switch", "--quiet", "--detach", "origin/main")
+    git(work, "merge", "--quiet", "--no-ff", "--no-edit", head)
+    return head, git(work, "rev-parse", "HEAD^1").strip()
+
+
+@pytest.fixture
+def in_ci(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("CI", "true")  # what a devcontainer job forwards; no GITHUB_EVENT_PATH
+
+
+@pytest.mark.usefixtures("in_ci")
+def test_gate_detached_without_an_event_asks_github(
+    work: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    head, main_sha = merge_checkout(work)
+    merge = git(work, "rev-parse", "HEAD").strip()
+    closed = api_pull(9, "release/old", head, [], main_sha, state="closed")
+    asked = github(work, monkeypatch, {head: [closed, api_pull(2, "feat/y", head, [], main_sha)]})
+    assert gate(work) == 1
+    assert asked == [merge, head]  # HEAD first, then the merge's second parent
+    assert "without a fragment" in capsys.readouterr().err
+    github(work, monkeypatch, {head: [api_pull(2, "feat/y", head, ["no-changelog"], main_sha)]})
+    assert gate(work) == 0
+    github(work, monkeypatch, {head: [api_pull(2, "release/next", head, [], main_sha)]})
+    write(work / "python" / "pyproject.toml", pyproject("0.5.0"))
+    assert gate(work) == 0
+    assert "release/next: a release branch" in capsys.readouterr().out
+
+
+@pytest.mark.usefixtures("in_ci")
+def test_gate_detached_reads_every_page(work: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    head, main_sha = merge_checkout(work)
+    others = [api_pull(n, f"b{n}", "0" * 40, [], main_sha) for n in range(40)]
+    pr = api_pull(41, "feat/y", head, ["no-changelog"], main_sha)
+    github(work, monkeypatch, {head: [*others, pr]})  # past GitHub's 30 a page: --paginate
+    assert gate(work) == 0
+
+
+@pytest.mark.usefixtures("in_ci")
+def test_gate_detached_at_a_pr_head_that_is_itself_a_merge(
+    work: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """main merged into the branch: HEAD heads the pull request; its second parent is main's."""
+    head, main_sha = merge_checkout(work)
+    merge = git(work, "rev-parse", "HEAD").strip()
+    asked = github(
+        work,
+        monkeypatch,
+        {
+            merge: [api_pull(3, "feat/y", merge, ["no-changelog"], main_sha)],
+            head: [api_pull(4, "release/next", head, [], main_sha)],
+        },
+    )
+    assert gate(work) == 0
+    assert asked == [merge]
+
+
+@pytest.mark.usefixtures("in_ci")
+def test_gate_detached_at_a_plain_commit_finds_its_pr(
+    work: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    git(work, "switch", "--quiet", "--detach")
+    write(work / "python" / "src" / "demo_proj" / "a.py", "x = 2\n")
+    commit(work, "change")
+    sha = git(work, "rev-parse", "HEAD").strip()
+    main_sha = git(work, "rev-parse", "origin/main").strip()
+    github(work, monkeypatch, {sha: [api_pull(5, "feat/y", sha, [], main_sha)]})
+    assert gate(work) == 1
+    assert "without a fragment" in capsys.readouterr().err
+
+
+@pytest.mark.usefixtures("in_ci")
+def test_gate_detached_tells_two_prs_apart_by_the_merge_base(
+    work: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    head, main_sha = merge_checkout(work)
+    ours = api_pull(6, "feat/y", head, ["no-changelog"], main_sha)
+    other = api_pull(7, "release/z", head, [], "1" * 40)
+    github(work, monkeypatch, {head: [other, ours]})
+    assert gate(work) == 0
+    stale = api_pull(6, "feat/y", head, [], "2" * 40)
+    github(work, monkeypatch, {head: [other, stale]})
+    assert gate(work) == 1
+    assert "pull requests #7, #6 share this head" in capsys.readouterr().err
+
+
+@pytest.mark.usefixtures("in_ci")
+def test_gate_detached_merge_with_no_pr_fails_closed(
+    work: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    head, main_sha = merge_checkout(work)
+    github(work, monkeypatch, {head: [api_pull(8, "feat/y", head, [], main_sha, state="closed")]})
+    assert gate(work) == 1
+    assert "no open pull request heads it" in capsys.readouterr().err
+
+
+@pytest.mark.usefixtures("in_ci")
+def test_gate_detached_push_is_not_a_pr(
+    work: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    git(work, "switch", "--quiet", "--detach")  # a push to main: its pull request is merged
+    sha = git(work, "rev-parse", "HEAD").strip()
+    github(work, monkeypatch, {sha: [api_pull(1, "feat/x", sha, [], sha, state="closed")]})
+    assert gate(work) == 0
+    assert "not a pull request" in capsys.readouterr().out
+
+
+@pytest.mark.usefixtures("in_ci")
+def test_gate_detached_gives_a_forks_release_branch_no_exemption(
+    work: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    head, main_sha = merge_checkout(work)
+    fork = api_pull(10, "release/x", head, [], main_sha, head_repo="fork/r")
+    github(work, monkeypatch, {head: [fork]})
+    assert gate(work) == 1
+
+
+@pytest.mark.usefixtures("in_ci")
+def test_gate_detached_reports_gh_failing(
+    work: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    merge_checkout(work)
+    git(work, "remote", "set-url", "origin", "https://github.com/o/r.git")
+
+    def gh(root: Path, *args: str) -> str:
+        msg = f"gh {' '.join(args)}: not logged in"
+        raise DkError(msg)
+
+    monkeypatch.setattr(release, "gh", gh)
+    assert gate(work) == 1
+    assert "not logged in" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("on_github", [True, False])
+def test_gate_detached_outside_ci_keeps_the_local_rules(
+    work: Path, monkeypatch: pytest.MonkeyPatch, *, on_github: bool
+) -> None:
+    merge_checkout(work)
+    if on_github:
+        github(work, monkeypatch, {})  # no pull request found, and not CI: no failure for that
+    else:
+        monkeypatch.setattr(release, "gh", lambda *args: pytest.fail(str(args)))
+    assert gate(work) == 1  # the merge-base rules: a shipped change with no fragment
+
+
+@pytest.mark.usefixtures("in_ci")
+def test_gate_in_ci_refuses_a_shallow_checkout(
+    work: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """actions/checkout's default depth 1: the merge commit shows no parents, so it would pass."""
+    merge_checkout(work)
+    git(work, "push", "--quiet", "origin", "HEAD:refs/pull/1/merge")
+    shallow = tmp_path / "shallow"
+    origin = tmp_path / "origin.git"
+    git(tmp_path, "clone", "--quiet", "--depth=1", f"file://{origin}", str(shallow))
+    git(shallow, "fetch", "--quiet", "--depth=1", "origin", "refs/pull/1/merge")
+    git(shallow, "switch", "--quiet", "--detach", "FETCH_HEAD")
+    github(shallow, monkeypatch, {})
+    assert gate(shallow) == 1
+    assert "fetch-depth: 0" in capsys.readouterr().err
+
+
+@pytest.mark.usefixtures("in_ci")
+def test_gate_in_ci_passes_a_pushed_merge_commit(
+    work: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """A merge commit on a branch (a push, not a pull request's checkout) is not a pull request."""
+    merge_checkout(work)
+    git(work, "push", "--quiet", "origin", "HEAD:main")
+    git(work, "fetch", "--quiet", "origin")
+    github(work, monkeypatch, {})
+    assert gate(work) == 0
+    assert "not a pull request" in capsys.readouterr().out

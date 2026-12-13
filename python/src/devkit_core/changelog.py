@@ -35,7 +35,10 @@ fragment, unless the PR is labelled `no-changelog` (or `--no-changelog`). Shippe
 `.github/release-rules.json`'s `shipped` less `template_owned` when the file exists, else the
 stack's `src/**` and `pyproject.toml`; a pyproject.toml counts only when its `[project]` table
 (less `version`) changed. In CI it reads the pull request from `GITHUB_EVENT_PATH` (branch, base
-SHA, labels); locally the base is the merge-base with origin/main.
+SHA, labels). A detached checkout with no event (a workflow that runs dk inside a devcontainer,
+which does not see the runner's event file) asks GitHub through `gh` for the open pull request
+whose head is HEAD, or HEAD's second parent when HEAD is the merge commit Actions checks out.
+Locally the base is the merge-base with origin/main.
 """
 
 import json
@@ -49,7 +52,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 
-from devkit_core import release
+from devkit_core import release, selfpins
 from devkit_core.classify import RULES, git, load_rules, matches
 from devkit_core.facts import DkError, Layout
 from devkit_core.python import release as python_release
@@ -75,6 +78,12 @@ BRANCH = "release/next"
 SETTLE_TRIES = 5  # asks for the release PR after a push, while GitHub catches up
 SETTLE_SECONDS = 2.0
 LABEL = "no-changelog"
+# What the gate reads of each pull request in `gh api .../commits/<sha>/pulls`, one per line.
+PULL_FIELDS = (
+    ".[] | {number, state, labels: [.labels[] | {name}],"
+    " head: {ref: .head.ref, sha: .head.sha, repo: {full_name: .head.repo.full_name}},"
+    " base: {sha: .base.sha, repo: {full_name: .base.repo.full_name}}}"
+)
 SHOWN = 3
 
 
@@ -516,6 +525,31 @@ class Pull:
     base: str | None  # a SHA from the event, or None (local: the merge-base with origin/main)
     labels: frozenset[str]
     is_pr: bool
+    fork: bool = False  # its head is in another repository: its branch name exempts nothing
+
+
+def field(data: object, *keys: str) -> object:
+    """``data[k1][k2]...`` of parsed JSON, None where a level is missing or not an object."""
+    for key in keys:
+        data = data.get(key) if isinstance(data, dict) else None
+    return data
+
+
+def from_api(pull: object) -> Pull:
+    """A pull request as the event and the REST API both describe it.
+
+    A head whose repository is not the base's (a fork, or one GitHub no longer names) is a fork.
+    """
+    head_repo = field(pull, "head", "repo", "full_name")
+    fork = head_repo is None or head_repo != field(pull, "base", "repo", "full_name")
+    labels = field(pull, "labels")
+    names = (
+        frozenset(str(field(label, "name")) for label in labels or [])
+        if isinstance(labels, list)
+        else frozenset()
+    )
+    branch, base = field(pull, "head", "ref"), field(pull, "base", "sha")
+    return Pull(str(branch), str(base), names, is_pr=True, fork=fork)
 
 
 def event(root: Path) -> Pull | None:
@@ -532,10 +566,65 @@ def event(root: Path) -> Pull | None:
     pull = loaded.get("pull_request") if isinstance(loaded, dict) else None
     if not isinstance(pull, dict):
         return Pull(git(root, "branch", "--show-current").strip(), None, frozenset(), is_pr=False)
-    labels = frozenset(
-        str(label.get("name")) for label in pull.get("labels", []) if isinstance(label, dict)
+    return from_api(pull)
+
+
+def open_pulls(root: Path, repo: str, sha: str) -> list[object]:
+    """The open pull requests whose head is ``sha`` (every page of GitHub's answer)."""
+    out = release.gh(
+        root, "api", "--paginate", f"repos/{repo}/commits/{sha}/pulls", "--jq", PULL_FIELDS
     )
-    return Pull(str(pull["head"]["ref"]), str(pull["base"]["sha"]), labels, is_pr=True)
+    pulls = [json.loads(line) for line in out.splitlines() if line.strip()]
+    return [p for p in pulls if field(p, "state") == "open" and field(p, "head", "sha") == sha]
+
+
+def lookup(root: Path) -> Pull | None:
+    """The open pull request this detached checkout is, through ``gh``.
+
+    HEAD itself is asked first; when no pull request heads it and it is a merge commit (Actions
+    checks out a pull request's merge with its base), its second parent is. Two pull requests from
+    one head are told apart by the base the merge was made with, else refused. Found none: in CI
+    (`CI`, which devcontainer jobs forward) a merge commit on no branch is a pull request's
+    checkout, so that fails closed; a commit on a branch (a push, a merge commit's too) is not a
+    pull request. Outside CI the local rules apply (None, as when origin is not on GitHub). In CI a
+    shallow clone is refused: it hides a merge commit's parents.
+
+    Raises:
+        DkError: gh failed, the pull request is ambiguous, CI's merge commit has none, or CI's
+            clone is shallow.
+    """
+    ci = bool(os.environ.get("CI"))  # ruff: ignore[banned-api] CI's own variable; dk has no Settings
+    if ci and git(root, "rev-parse", "--is-shallow-repository").strip() == "true":
+        msg = (
+            "a shallow checkout hides whether HEAD is a pull request's merge commit: check out "
+            "with fetch-depth: 0"
+        )
+        raise DkError(msg)
+    repo = selfpins.slug(root)
+    if repo is None:
+        return None
+    commit, *parents = git(root, "rev-list", "--parents", "-n1", "HEAD").split()
+    found = open_pulls(root, repo, commit)
+    if not found and parents[1:]:
+        found = open_pulls(root, repo, parents[1])
+        if len(found) > 1:  # two pull requests from one head: the one this merge was made with
+            found = [p for p in found if field(p, "base", "sha") == parents[0]] or found
+    if len(found) > 1:
+        numbers = ", ".join(f"#{field(p, 'number')}" for p in found)
+        msg = f"pull requests {numbers} share this head: run the gate on one (close the others)"
+        raise DkError(msg)
+    if found:
+        return from_api(found[0])
+    if not ci:
+        return None
+    if parents[1:] and not git(root, "branch", "--remotes", "--contains", commit).strip():
+        msg = (
+            f"HEAD ({commit[:12]}) is a merge commit in CI, as a pull request's checkout is, but "
+            f"no open pull request heads it or {parents[1][:12]}: rerun once GitHub has the "
+            "pull request"
+        )
+        raise DkError(msg)
+    return Pull("", None, frozenset(), is_pr=False)
 
 
 def resolve_base(root: Path, given: str | None, pull: Pull | None) -> str:
@@ -652,11 +741,13 @@ def check(layout: Layout, base_ref: str | None, *, no_changelog: bool) -> int:
         print(f"no {rel_dir}/: changelog fragments are not in use here")
         return 0
     pull = event(root)
+    if pull is None and not git(root, "branch", "--show-current").strip():
+        pull = lookup(root)  # detached with no event: CI inside a devcontainer
     if pull is not None and not pull.is_pr:
         print("not a pull request: nothing to check")
         return 0
     branch = pull.branch if pull else git(root, "branch", "--show-current").strip()
-    if branch.startswith("release/"):
+    if branch.startswith("release/") and not (pull is not None and pull.fork):
         print(f"{branch}: a release branch may set the version and the CHANGELOG")
         return 0
     base = Tree(root, resolve_base(root, base_ref, pull))
