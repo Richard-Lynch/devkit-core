@@ -432,6 +432,110 @@ def test_api_check_refuses_what_is_not_a_module_of_the_package(
     )
 
 
+def tagged(repo: Path, put: Writer, version: str, tag: str = "v1.0.0") -> None:
+    """A repo with cli.py and api/, tagged ``tag``, whose pyproject is at ``version``."""
+    put(f"python/src/{PACKAGE}/cli.py", "def main() -> int: ...\n")
+    put(f"python/src/{PACKAGE}/api/__init__.py", "")
+    put("python/pyproject.toml", f'[project]\nversion = "{version}"\n')
+    git(repo, "add", "-A")
+    git(repo, "commit", "--quiet", "-m", "x")
+    git(repo, "tag", tag)
+
+
+def griffe_stub(repo: Path, monkeypatch: pytest.MonkeyPatch, code: int = 1) -> list[list[str]]:
+    """Stub griffe (every check exits ``code``); returns the argv of each griffe call."""
+    calls: list[list[str]] = []
+    real = subprocess.run
+
+    def run(argv: list[str], **kwargs: object) -> subprocess.CompletedProcess[str]:
+        if argv[0] == "git":
+            return real(argv, cwd=repo, capture_output=True, text=True, check=True)
+        calls.append(argv)
+        return subprocess.CompletedProcess(argv, code)
+
+    monkeypatch.setattr(api_check.subprocess, "run", run)
+    return calls
+
+
+def test_api_check_reads_the_modules_from_pyproject(
+    repo: Path, put: Writer, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An application names its API in its own pyproject.toml: template-core#119."""
+    tagged(repo, put, "1.1.0")
+    config = f'[tool.devkit]\napi = ["{PACKAGE}.cli"]\n'
+    put("python/pyproject.toml", f'[project]\nversion = "1.1.0"\n{config}')
+    calls = griffe_stub(repo, monkeypatch, 0)
+    assert main(["python", "api-check", "--root", str(repo)]) == 0
+    assert [call[6] for call in calls] == [f"{PACKAGE}.cli"]
+    calls.clear()
+    assert main(["python", "api-check", f"{PACKAGE}.api", "--root", str(repo)]) == 0
+    assert [call[6] for call in calls] == [f"{PACKAGE}.api"]  # arguments win over the config
+
+
+@pytest.mark.parametrize("api", ['"demo_proj.cli"', "[1]", '{ cli = "x" }'])
+def test_api_check_refuses_a_config_that_is_not_a_list_of_modules(
+    repo: Path, put: Writer, capsys: pytest.CaptureFixture[str], api: str
+) -> None:
+    put("python/pyproject.toml", f"[tool.devkit]\napi = {api}\n")
+    assert main(["python", "api-check", "--root", str(repo)]) == 1
+    err = capsys.readouterr().err
+    assert err.startswith("dk: python/pyproject.toml: [tool.devkit] api must be a list of module")
+    assert f'e.g. ["{PACKAGE}.cli"]' in err
+
+
+def test_api_check_refuses_a_configured_module_that_is_not_one(
+    repo: Path, put: Writer, capsys: pytest.CaptureFixture[str]
+) -> None:
+    put("python/pyproject.toml", f'[tool.devkit]\napi = ["{PACKAGE}.nope"]\n')
+    assert main(["python", "api-check", "--root", str(repo)]) == 1
+    assert f"dk: api-check: {PACKAGE}.nope is not a module of {PACKAGE}" in capsys.readouterr().err
+
+
+def test_api_check_reports_invalid_pyproject(
+    repo: Path, put: Writer, capsys: pytest.CaptureFixture[str]
+) -> None:
+    put("python/pyproject.toml", "[tool.devkit\n")
+    assert main(["python", "api-check", "--root", str(repo)]) == 1
+    assert capsys.readouterr().err.startswith("dk: python/pyproject.toml: ")
+
+
+def test_api_check_lets_a_break_through_on_a_major_bump(
+    repo: Path, put: Writer, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """The way through for a deliberate break: a version whose major is above the tag's."""
+    tagged(repo, put, "2.0.0")
+    calls = griffe_stub(repo, monkeypatch)
+    assert main(["python", "api-check", "--root", str(repo)]) == 0
+    assert len(calls) == 1  # griffe still ran and listed the breaks
+    assert capsys.readouterr().out == (
+        f"api-check: {PACKAGE} against v1.0.0\n"
+        "api-check: 2.0.0 is a major above v1.0.0, so these breaks are allowed\n"
+    )
+
+
+@pytest.mark.parametrize(
+    ("version", "tag"),
+    [("1.9.0", "v1.0.0"), ("0.15.0", "v0.14.0"), ("10.0.0", "v10.2.0"), ("two", "v1.0.0")],
+    ids=["minor", "minor-while-0.x", "same-major", "not-a-version"],
+)
+def test_api_check_fails_a_break_without_a_major_bump(
+    repo: Path, put: Writer, monkeypatch: pytest.MonkeyPatch, version: str, tag: str
+) -> None:
+    tagged(repo, put, version, tag)
+    griffe_stub(repo, monkeypatch)
+    assert main(["python", "api-check", "--root", str(repo)]) == 1
+
+
+@pytest.mark.parametrize("pyproject", ["", "[project]\n", "[project]\nversion = 2\n"])
+def test_api_check_fails_a_break_without_a_version(
+    repo: Path, put: Writer, monkeypatch: pytest.MonkeyPatch, pyproject: str
+) -> None:
+    tagged(repo, put, "1.0.0")
+    put("python/pyproject.toml", pyproject)
+    griffe_stub(repo, monkeypatch)
+    assert main(["python", "api-check", "--root", str(repo)]) == 1
+
+
 def test_dks_own_api_is_its_entry_point() -> None:
     """The policy `make api-check` relies on: in devkit_core.cli only `main` is public."""
     assert cli.__all__ == ["main"]

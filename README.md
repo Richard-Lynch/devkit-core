@@ -53,7 +53,7 @@ or at the repo root as before template-core v2). Errors are one line on stderr, 
 | `dk module remove NAME [--keep-code]`          | delete the module's code and tests (`--keep-code`: keep them), drop its import and `build_NAME(),` from registry.py, rewrite REPO.md's index. Idempotent (finishes what copier started); refuses `common` and a module still imported |
 | `dk stack add\|remove NAME`                   | switch a stack on (with its seeds: `-d reseed=[NAME]`) or off (deleting its directory and the seeds it put elsewhere, found by rendering the template with and without it) by `copier update` at the repo's current template version; refuses a dirty tree; then sets REPO.md's `stacks` and rewrites its index (`make add-stack`/`remove-stack`) |
 | `dk python smoke`                              | build the prod image, wait for healthy, probe `/mcp`, remove it (apps)                                                                                                                                  |
-| `dk python api-check [MODULE...]`              | griffe: fail on a public-API break since the newest `v*` tag, in the whole package or only the named modules                                                                                            |
+| `dk python api-check [MODULE...]`              | griffe: fail on a public-API break since the newest `v*` tag, in the whole package or only the named modules (default: `[tool.devkit] api` in pyproject.toml); passes when `[project].version` is a major above the tag |
 | `dk python release status\|notes`              | release facts for CI: version + released?, the CHANGELOG section (`python/CHANGELOG.md` if present, else the root's)                                                                                                                                        |
 | `dk release classify [--rules F] [--base REF]` | the diff since the last tag: `pin-bump-only` (exit 0, auto-tag), `shipped-surface` (1, manual release), `template-update-only` / `none` (2, refuse)                                                     |
 | `dk release tag VERSION [--dry-run]`          | on the host (`make release`): refuse unless on a clean `main` at `origin/main`, every CI run on HEAD succeeded (`gh run list`), VERSION is `vX.Y.Z` above the newest `v*` tag, a `shipped` path changed since it, `[project].version` (if any) matches, and a deleted `shipped` path comes with a major bump; then push the annotated tag (a repo whose workflows pin themselves by commit first gets a PR repinning them, and tags on the run after it merges); releasing template-core then comments "fixed in VERSION" on each `friction` issue closed since the previous tag |
@@ -183,9 +183,9 @@ evidence."
 - **Names:** MODULE.md `name` and `depends_on` use `^[a-z][a-z0-9_]*$` (importable, never coerced
   by YAML). REPO.md and PURPOSE.md `name` also allow `-`, since project and directory names do
   (`devkit-core`). PURPOSE.md `name` must equal its directory, like MODULE.md's.
-- **API check:** `make api-check` is the python stack's (template-owned), so it runs the dev image's
-  pinned `dk python api-check` over the whole package, not only `devkit_core.cli` (below), until dk
-  can read the API's modules from config.
+- **API check:** `make api-check` is the python stack's (template-owned) `dk python api-check`, so
+  dk's API is named in `python/pyproject.toml` (`[tool.devkit] api = ["devkit_core.cli"]`, below;
+  template-core#119).
 - **The public contract is the CLI and the schemas, not the Python modules.** Consumers run `dk`
   and read `dk docs schema`; nothing imports `devkit_core`. So the API griffe checks is
   `devkit_core.cli` alone, whose `__all__ = ["main"]` makes the console script's entry point its

@@ -1,17 +1,21 @@
 """`dk python api-check`: fail on a breaking public-API change since the last release tag (griffe).
 
 Compares the package with the newest `v*` tag. With no tag yet there is nothing to break, and it
-says so. A deliberate break is a major version bump. griffe runs from the project's venv
+says so. A deliberate break is a major version bump: when `[project].version` has a major above
+the tag's, griffe still lists the breaks but the check passes. griffe runs from the project's venv
 (`uv run --project <stack>`), since dk itself is stdlib only, with the repo root as its working
 directory: griffe resolves `--search` against a checkout of the tag's root, so the search path is
 the source directory relative to the repo root (`python/src`), the same in both trees.
 
 By default the whole package is the API. A project whose Python API is narrower (an application,
-or dk itself, whose contract is its CLI) names the modules that are its API: only those are
-checked, each against the tag. They must be modules: griffe passes a function path unchecked.
+or dk itself, whose contract is its CLI) names the modules that are its API, in its pyproject.toml
+(`[tool.devkit] api = ["pkg.cli"]`) or as arguments, which win: only those are checked, each
+against the tag. They must be modules: griffe passes a function path unchecked.
 """
 
+import re
 import subprocess
+import tomllib
 from collections.abc import Sequence
 from pathlib import Path
 
@@ -27,6 +31,42 @@ def last_tag(root: Path) -> str | None:
         cwd=root,
     ).stdout.split()
     return tags[0] if tags else None
+
+
+def pyproject(layout: Layout) -> dict[str, object]:
+    """The stack's pyproject.toml (empty when there is none).
+
+    Raises:
+        DkError: it is not valid TOML.
+    """
+    path = layout.stack / "pyproject.toml"
+    if not path.is_file():
+        return {}
+    try:
+        return tomllib.loads(path.read_text())
+    except tomllib.TOMLDecodeError as error:
+        msg = f"{layout.rel(path)}: {error}"
+        raise DkError(msg) from error
+
+
+def configured(layout: Layout, project: dict[str, object]) -> list[str]:
+    """``[tool.devkit] api``: the modules that are the project's API (none: the whole package).
+
+    Raises:
+        DkError: it is not a list of strings.
+    """
+    tool = project.get("tool")
+    devkit = tool.get("devkit") if isinstance(tool, dict) else None
+    api = devkit.get("api") if isinstance(devkit, dict) else None
+    if api is None:
+        return []
+    if not isinstance(api, list) or not all(isinstance(item, str) for item in api):
+        msg = (
+            f"{layout.rel(layout.stack / 'pyproject.toml')}: [tool.devkit] api must be a list of "
+            f'module names, e.g. ["{layout.facts.require_package()}.cli"], got {api!r}'
+        )
+        raise DkError(msg)
+    return [str(item) for item in api]
 
 
 def scope(layout: Layout, objects: Sequence[str]) -> list[str]:
@@ -50,6 +90,17 @@ def scope(layout: Layout, objects: Sequence[str]) -> list[str]:
     return list(objects) or [package]
 
 
+def major_bump(project: dict[str, object], tag: str) -> str | None:
+    """``[project].version`` when its major is above ``tag``'s: a break is then intended."""
+    table = project.get("project")
+    version = table.get("version") if isinstance(table, dict) else None
+    ours = re.match(r"(\d+)\.", version) if isinstance(version, str) else None
+    theirs = re.match(r"v(\d+)\.", tag)
+    if ours and theirs and int(ours[1]) > int(theirs[1]):
+        return str(version)
+    return None
+
+
 def command(layout: Layout, tag: str, target: str | None = None) -> list[str]:
     target = target or layout.facts.require_package()
     search = layout.rel(layout.src)
@@ -58,7 +109,9 @@ def command(layout: Layout, tag: str, target: str | None = None) -> list[str]:
 
 
 def main(layout: Layout, objects: Sequence[str] = ()) -> int:
-    targets = scope(layout, objects)  # first: a repo without a package has no API to check
+    project = pyproject(layout)
+    # first: a repo without a package has no API to check
+    targets = scope(layout, list(objects) or configured(layout, project))
     tag = last_tag(layout.facts.root)
     if tag is None:
         print("api-check: no release tag yet, so no API to break")
@@ -69,4 +122,8 @@ def main(layout: Layout, objects: Sequence[str] = ()) -> int:
         argv = command(layout, tag, target)
         code = subprocess.run(argv, check=False, cwd=layout.facts.root).returncode
         failed = failed or code
+    bump = major_bump(project, tag)
+    if failed and bump:
+        print(f"api-check: {bump} is a major above {tag}, so these breaks are allowed")
+        return 0
     return failed

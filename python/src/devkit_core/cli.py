@@ -249,7 +249,7 @@ def parser() -> argparse.ArgumentParser:
         "objects",
         nargs="*",
         metavar="MODULE",
-        help="check only these modules of the package (default: all of it)",
+        help="check only these modules (default: [tool.devkit] api in pyproject.toml, else all)",
     )
     sub(python_group.add_parser, "release", "release facts for CI", "python release").add_argument(
         "action", choices=["status", "notes"]
