@@ -199,6 +199,56 @@ def test_prepare_refuses_a_version_the_changelog_has(
     assert "has a [0.4.1] section already" in capsys.readouterr().err
 
 
+def host_secret(tmp_path: Path) -> Path:
+    return write(tmp_path / "host" / "secret.txt", "TOKEN-ON-THE-HOST\n")
+
+
+def test_prepare_refuses_a_symlinked_fragment(
+    work: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    (work / frag("x.fixed.md")).symlink_to(host_secret(tmp_path))
+    assert dk(work, "release", "prepare") == 1
+    assert "python/changelog.d/x.fixed.md is a symlink (or under one)" in capsys.readouterr().err
+    assert "TOKEN" not in (work / "python" / "CHANGELOG.md").read_text()
+
+
+def test_prepare_refuses_a_symlinked_fragments_dir(
+    work: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    outside = host_secret(tmp_path).parent
+    write(outside / "x.fixed.md", "TOKEN\n")
+    git(work, "rm", "--quiet", "-r", "python/changelog.d")
+    (work / "python" / "changelog.d").symlink_to(outside)
+    assert dk(work, "release", "prepare") == 1
+    assert "is a symlink (or under one)" in capsys.readouterr().err
+
+
+def test_pr_dry_run_refuses_a_committed_symlink(
+    work: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    stub_gh(monkeypatch, [])
+    (work / frag("x.fixed.md")).symlink_to(host_secret(tmp_path))
+    commit(work, "fix: x (#4)")
+    git(work, "push", "--quiet", "origin", "main")
+    assert dk(work, "release", "pr", "--dry-run") == 1
+    assert "python/changelog.d/x.fixed.md is a symlink" in capsys.readouterr().err
+
+
+def test_prepare_never_writes_through_a_symlink(
+    work: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    secret = host_secret(tmp_path)
+    notes = work / "python" / "docs" / "release-notes.md"
+    notes.unlink()
+    notes.symlink_to(secret)
+    write(work / frag("a.fixed.md"), "x\n")
+    write(work / frag("a.notes.md"), "Words.\n")
+    assert dk(work, "release", "prepare") == 1
+    assert "python/docs/release-notes.md is a symlink" in capsys.readouterr().err
+    assert secret.read_text() == "TOKEN-ON-THE-HOST\n"
+    assert git(work, "status", "--porcelain", "python/CHANGELOG.md", "python/pyproject.toml") == ""
+
+
 def test_set_version_and_insert_edges() -> None:
     with pytest.raises(DkError, match="no `version"):
         changelog.set_version('[tool.x]\nversion = "1"\n', "2.0.0", "p.toml")
@@ -262,16 +312,27 @@ def test_two_branches_merge_in_either_order(work: Path, first: str) -> None:
 # --- the release PR ------------------------------------------------------------------------------
 
 
+PUSHED = "<the commit pushed to release/next>"
+
+
+def ours(number: int, head: str = PUSHED, *, fork: bool = False) -> dict[str, object]:
+    url = f"https://github.com/o/r/pull/{number}"
+    return {"number": number, "url": url, "isCrossRepository": fork, "headRefOid": head}
+
+
 def stub_gh(monkeypatch: pytest.MonkeyPatch, open_prs: list[object]) -> list[tuple[str, ...]]:
+    """`gh pr list` answers ``open_prs`` (PUSHED: origin's release/next); returns the calls."""
     calls: list[tuple[str, ...]] = []
 
-    def gh(_root: Path, *args: str) -> str:
+    def gh(root: Path, *args: str) -> str:
         calls.append(args)
         if args[:2] == ("pr", "list"):
-            return json.dumps(open_prs)
+            pushed = git(root, "rev-parse", "origin/release/next").strip()
+            return json.dumps(open_prs).replace(PUSHED, pushed)
         return "https://github.com/o/r/pull/7\n"
 
     monkeypatch.setattr(release, "gh", gh)
+    monkeypatch.setattr(changelog, "SETTLE_SECONDS", 0)
     return calls
 
 
@@ -305,12 +366,36 @@ def test_pr_rebuilds_release_next_and_opens_its_pr(
 
 
 def test_pr_updates_the_open_pr(work: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    calls = stub_gh(monkeypatch, [{"number": 7, "url": "https://github.com/o/r/pull/7"}])
+    calls = stub_gh(monkeypatch, [ours(7)])
     land(work, {frag("a.notes.md"): "Words.\n", frag("a.fixed.md"): "x\n"}, "fix: a (#5)")
     assert dk(work, "release", "pr") == 0
+    assert "isCrossRepository" in calls[0][-1]
     edit = calls[-1]
     assert edit[:3] == ("pr", "edit", "7")
     assert any("Release notes:\n\n## 0.4.1" in arg for arg in edit)
+
+
+def test_pr_never_edits_a_forks_release_next(work: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    calls = stub_gh(monkeypatch, [ours(9, fork=True), ours(9, "f" * 40, fork=True)])
+    land(work, {frag("a.fixed.md"): "x\n"}, "fix: a (#5)")
+    assert dk(work, "release", "pr") == 0
+    assert calls[-1][:2] == ("pr", "create")
+    assert not any(call[:2] == ("pr", "edit") for call in calls)
+
+
+def test_pr_refuses_its_pr_at_another_commit(
+    work: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    calls = stub_gh(monkeypatch, [ours(7, "a" * 40)])
+    land(work, {frag("a.fixed.md"): "x\n"}, "fix: a (#5)")
+    assert dk(work, "release", "pr") == 1
+    err = capsys.readouterr().err
+    assert f"the open release/next PR #7 is at {'a' * 12}, not " in err
+    assert "Rerun `make release-pr`" in err
+    lists = [call for call in calls if call[:2] == ("pr", "list")]
+    assert len(lists) == changelog.SETTLE_TRIES
+    assert not any(call[:2] == ("pr", "edit") for call in calls)
+    assert git(work, "branch", "--show-current").strip() == "main"
 
 
 def test_pr_dry_run_reads_origin_main(
@@ -432,6 +517,15 @@ def test_gate_checks_fragment_names(branch: Path, capsys: pytest.CaptureFixture[
     assert "python/changelog.d/y.bugfix.md: a fragment is named <slug>.<type>.md" in (
         capsys.readouterr().err
     )
+
+
+def test_gate_flags_a_symlinked_fragment(
+    branch: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    write(branch / "python" / "src" / "demo_proj" / "a.py", "x = 2\n")
+    (branch / frag("y.fixed.md")).symlink_to(host_secret(tmp_path))
+    assert gate(branch) == 1
+    assert "python/changelog.d/y.fixed.md is a symlink (or under one)" in (capsys.readouterr().err)
 
 
 def test_gate_uses_the_release_rules(branch: Path) -> None:

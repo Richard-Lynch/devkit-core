@@ -43,6 +43,7 @@ import os
 import re
 import shlex
 import subprocess
+import time
 import tomllib
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -71,6 +72,8 @@ NAME = re.compile(rf"([A-Za-z0-9][A-Za-z0-9_-]*)\.({'|'.join([*GROUPS, NOTES])})
 PR = re.compile(r"\(#(\d+)\)\s*$")
 HEADING = re.compile(r"^## \[([^\]]+)\]", re.MULTILINE)
 BRANCH = "release/next"
+SETTLE_TRIES = 5  # asks for the release PR after a push, while GitHub catches up
+SETTLE_SECONDS = 2.0
 LABEL = "no-changelog"
 SHOWN = 3
 
@@ -96,11 +99,30 @@ class Tree:
         """The file names in ``rel_dir``, or None when it has none (git keeps no empty dir)."""
         if self.rev is None:
             path = self.root / rel_dir
-            names = sorted(p.name for p in path.iterdir() if p.is_file()) if path.is_dir() else []
+            names = (
+                sorted(p.name for p in path.iterdir() if p.is_file() or p.is_symlink())
+                if path.is_dir()
+                else []
+            )
         else:
             out = git(self.root, "ls-tree", "--name-only", "-z", self.rev, f"{rel_dir}/")
             names = sorted(basename(n) for n in filter(None, out.split("\0")))
         return names or None
+
+    def check_regular(self, rel: str) -> None:
+        """``rel`` is a regular file at its own path: no symlink, and none on the way to it.
+
+        Raises:
+            DkError: it is a symlink, or resolves elsewhere (a PR could point it at a host file).
+        """
+        if self.rev is None:
+            path = self.root / rel
+            linked = path.is_symlink() or path.resolve() != self.root.resolve() / rel
+        else:
+            linked = git(self.root, "ls-tree", self.rev, "--", rel).startswith("120000 ")
+        if linked:
+            msg = f"{rel} is a symlink (or under one): dk only reads and writes regular files here"
+            raise DkError(msg)
 
 
 def basename(rel: str) -> str:
@@ -150,7 +172,7 @@ def collect(layout: Layout, tree: Tree) -> list[Fragment] | None:
     """Every fragment in the stack's changelog.d/, or None when the directory does not exist.
 
     Raises:
-        DkError: a misnamed or empty fragment.
+        DkError: a misnamed, empty or symlinked fragment.
     """
     rel_dir = stack_rel(layout, FRAGMENTS)
     names = tree.names(rel_dir)
@@ -158,9 +180,10 @@ def collect(layout: Layout, tree: Tree) -> list[Fragment] | None:
         return None
     out: list[Fragment] = []
     for name in names:
+        rel = f"{rel_dir}/{name}"
+        tree.check_regular(rel)
         if name in KEPT:
             continue
-        rel = f"{rel_dir}/{name}"
         out.append(parse(rel, tree.read(rel) or ""))
     return out
 
@@ -304,15 +327,19 @@ def apply(layout: Layout, steps: Plan, notes: Path | None) -> None:
     """Write the plan into the working tree.
 
     Raises:
-        DkError: the CHANGELOG has the version already, or pyproject.toml cannot be set.
+        DkError: the CHANGELOG has the version already, pyproject.toml cannot be set, or a file
+            it writes is a symlink.
     """
     root = layout.facts.root
     changelog = python_release.changelog(layout)
+    pyproject = layout.stack / "pyproject.toml"
+    written = [changelog, pyproject] + ([root / notes_path(layout, notes)] if steps.notes else [])
+    for path in written:
+        Tree(root).check_regular(layout.rel(path))
     text = changelog.read_text() if changelog.is_file() else "# Changelog\n"
     if steps.version in HEADING.findall(text):
         msg = f"{layout.rel(changelog)} has a [{steps.version}] section already"
         raise DkError(msg)
-    pyproject = layout.stack / "pyproject.toml"
     bumped = set_version(pyproject.read_text(), steps.version, layout.rel(pyproject))
     changelog.write_text(insert(text, steps.section, r"^## \["))
     pyproject.write_text(bumped)
@@ -378,16 +405,49 @@ def body(steps: Plan) -> str:
     )
 
 
+def open_pr(root: Path, head: str) -> tuple[str, str] | None:
+    """(number, url) of this repo's open ``release/next`` PR, which must be at ``head``.
+
+    `gh pr list --head` matches a fork's branch of the same name too: those are ignored, so a
+    fork can never have its PR edited. GitHub may take a moment to see the push, so a PR at
+    another commit is asked about again before giving up.
+
+    Raises:
+        DkError: our PR stays at another commit than the one just pushed.
+    """
+    ours: list[dict[str, object]] = []
+    for attempt in range(SETTLE_TRIES):
+        out = release.gh(
+            root, "pr", "list", "--head", BRANCH, "--state", "open",
+            "--json", "number,url,isCrossRepository,headRefOid",
+        )  # fmt: skip
+        found = json.loads(out or "[]")
+        ours = [
+            pr
+            for pr in (found if isinstance(found, list) else [])
+            if isinstance(pr, dict) and pr.get("isCrossRepository") is False
+        ]
+        if not ours:
+            return None
+        if ours[0].get("headRefOid") == head:
+            return str(ours[0]["number"]), str(ours[0]["url"])
+        if attempt + 1 < SETTLE_TRIES:
+            time.sleep(SETTLE_SECONDS)
+    msg = (
+        f"the open {BRANCH} PR #{ours[0]['number']} is at {str(ours[0].get('headRefOid'))[:12]}, "
+        f"not {head[:12]} just pushed: did someone else push {BRANCH}? Rerun `make release-pr`"
+    )
+    raise DkError(msg)
+
+
 def publish(root: Path, steps: Plan) -> str:
     """Push ``release/next`` and open or update its PR; returns the PR's URL."""
     git(root, "push", "--quiet", "--force", "origin", BRANCH)
+    head = git(root, "rev-parse", "HEAD").strip()
     title = f"chore: release v{steps.version}"
-    out = release.gh(
-        root, "pr", "list", "--head", BRANCH, "--state", "open", "--json", "number,url"
-    )
-    found = json.loads(out or "[]")
-    if isinstance(found, list) and found and isinstance(found[0], dict):
-        number, url = str(found[0]["number"]), str(found[0]["url"])
+    found = open_pr(root, head)
+    if found is not None:
+        number, url = found
         release.gh(root, "pr", "edit", number, "--title", title, "--body", body(steps))
         return url
     return release.gh(

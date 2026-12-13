@@ -103,6 +103,10 @@ conflicts, and one release PR collects them (template-core#117). Fragments live 
   section of the notes file: `--notes FILE`, else `<stack>/docs/release-notes.md` when it exists
   (notes with neither fail).
 
+A fragment, or a file `prepare` writes, that is a symlink (or under one) is refused: a PR must not
+point the release at a file on the host. `pr` edits only this repo's open `release/next` PR (never
+a fork's branch of the same name), and only once GitHub shows it at the commit just pushed.
+
 The CHANGELOG is the stack's (`python/CHANGELOG.md`), else the root's; the section is
 `## [X.Y.Z] - DATE`. `prepare` refuses while `[project].version` is ahead of the newest tag: a
 prepared release must be tagged first. With no tag yet, the release is `[project].version` as is.
