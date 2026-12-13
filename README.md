@@ -124,10 +124,12 @@ fragment rule only, and its workflow must rerun on `labeled`/`unlabeled` to see 
 
 A job that runs dk inside a devcontainer has no `GITHUB_EVENT_PATH` (the event file stays on the
 runner). From a detached checkout with no event, `check-fragments` asks GitHub through `gh` (the
-job's `GH_TOKEN`) for the open pull request whose head is HEAD, or HEAD's second parent when HEAD is
-Actions' merge commit, and reads its branch, base SHA and labels from there; a commit no open pull
-request heads (a push to main) is not a pull request. An origin that is not on GitHub keeps the
-local rules.
+job's `GH_TOKEN`, every page) for the open pull request whose head is HEAD, else, when HEAD is a
+merge commit (Actions' checkout of a pull request), its second parent; two from one head are told
+apart by the merge's first parent, else refused. Found none: in CI (`CI`, which the job forwards) a
+merge commit fails closed and any other commit (a push) is not a pull request; outside CI, or with
+an origin not on GitHub, the local rules apply. A head in another repository (a fork) gets no
+`release/*` exemption, from the event or from the API.
 
 ## Frontmatter docs
 
