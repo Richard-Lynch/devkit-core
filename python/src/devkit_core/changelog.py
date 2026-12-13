@@ -35,7 +35,10 @@ fragment, unless the PR is labelled `no-changelog` (or `--no-changelog`). Shippe
 `.github/release-rules.json`'s `shipped` less `template_owned` when the file exists, else the
 stack's `src/**` and `pyproject.toml`; a pyproject.toml counts only when its `[project]` table
 (less `version`) changed. In CI it reads the pull request from `GITHUB_EVENT_PATH` (branch, base
-SHA, labels); locally the base is the merge-base with origin/main.
+SHA, labels). A detached checkout with no event (a workflow that runs dk inside a devcontainer,
+which does not see the runner's event file) asks GitHub through `gh` for the open pull request
+whose head is HEAD, or HEAD's second parent when HEAD is the merge commit Actions checks out.
+Locally the base is the merge-base with origin/main.
 """
 
 import json
@@ -49,7 +52,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 
-from devkit_core import release
+from devkit_core import release, selfpins
 from devkit_core.classify import RULES, git, load_rules, matches
 from devkit_core.facts import DkError, Layout
 from devkit_core.python import release as python_release
@@ -538,6 +541,34 @@ def event(root: Path) -> Pull | None:
     return Pull(str(pull["head"]["ref"]), str(pull["base"]["sha"]), labels, is_pr=True)
 
 
+def lookup(root: Path) -> Pull | None:
+    """The open pull request whose head is this detached checkout, through ``gh``.
+
+    None when origin is not on GitHub. A pull request's checkout in Actions is its merge commit,
+    whose second parent is the head; a commit that heads no open pull request (a push to main) is
+    not a pull request.
+
+    Raises:
+        DkError: gh failed (not installed, not logged in).
+    """
+    repo = selfpins.slug(root)
+    if repo is None:
+        return None
+    commit, *parents = git(root, "rev-list", "--parents", "-n1", "HEAD").split()
+    head = parents[1] if parents[1:] else commit
+    pulls = json.loads(release.gh(root, "api", f"repos/{repo}/commits/{head}/pulls"))
+    for pull in pulls if isinstance(pulls, list) else []:
+        if not isinstance(pull, dict) or pull.get("state") != "open":
+            continue
+        if pull["head"]["sha"] != head:
+            continue
+        labels = frozenset(
+            str(label.get("name")) for label in pull.get("labels", []) if isinstance(label, dict)
+        )
+        return Pull(str(pull["head"]["ref"]), str(pull["base"]["sha"]), labels, is_pr=True)
+    return Pull("", None, frozenset(), is_pr=False)
+
+
 def resolve_base(root: Path, given: str | None, pull: Pull | None) -> str:
     """The commit to compare with: the merge-base of HEAD with the base.
 
@@ -652,6 +683,8 @@ def check(layout: Layout, base_ref: str | None, *, no_changelog: bool) -> int:
         print(f"no {rel_dir}/: changelog fragments are not in use here")
         return 0
     pull = event(root)
+    if pull is None and not git(root, "branch", "--show-current").strip():
+        pull = lookup(root)  # detached with no event: CI inside a devcontainer
     if pull is not None and not pull.is_pr:
         print("not a pull request: nothing to check")
         return 0

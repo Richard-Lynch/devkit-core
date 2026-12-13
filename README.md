@@ -122,6 +122,13 @@ less its `template_owned` when the file exists, else the stack's `src/**` and `p
 bump needs no fragment). Notes alone are not a fragment. The `no-changelog` label skips the
 fragment rule only, and its workflow must rerun on `labeled`/`unlabeled` to see it.
 
+A job that runs dk inside a devcontainer has no `GITHUB_EVENT_PATH` (the event file stays on the
+runner). From a detached checkout with no event, `check-fragments` asks GitHub through `gh` (the
+job's `GH_TOKEN`) for the open pull request whose head is HEAD, or HEAD's second parent when HEAD is
+Actions' merge commit, and reads its branch, base SHA and labels from there; a commit no open pull
+request heads (a push to main) is not a pull request. An origin that is not on GitHub keeps the
+local rules.
+
 ## Frontmatter docs
 
 `REPO.md` (root), `PURPOSE.md` (every top-level non-dot directory) and `MODULE.md` (every module)

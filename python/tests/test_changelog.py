@@ -608,3 +608,87 @@ def test_gate_reports_a_broken_event(
     monkeypatch.setenv("GITHUB_EVENT_PATH", str(write(tmp_path / "e.json", "{")))
     assert gate(work) == 1
     assert "GITHUB_EVENT_PATH:" in capsys.readouterr().err
+
+
+def github_pulls(
+    work: Path, monkeypatch: pytest.MonkeyPatch, head: str, labels: list[str], head_sha: str
+) -> list[tuple[str, ...]]:
+    """origin on GitHub; `gh api .../commits/<sha>/pulls` answers one open PR at ``head_sha``."""
+    git(work, "remote", "set-url", "origin", "https://github.com/o/r.git")
+    calls: list[tuple[str, ...]] = []
+    base = git(work, "rev-parse", "origin/main").strip()
+
+    def gh(root: Path, *args: str) -> str:
+        calls.append(args)
+        pull = {
+            "state": "open",
+            "head": {"ref": head, "sha": head_sha},
+            "base": {"sha": base},
+            "labels": [{"name": name} for name in labels],
+        }
+        merged = {**pull, "state": "closed"}
+        return json.dumps([merged, pull])
+
+    monkeypatch.setattr(release, "gh", gh)
+    return calls
+
+
+def ci_merge_checkout(work: Path) -> str:
+    """Actions' checkout of a PR in a container: its merge commit, detached, no event. The head."""
+    git(work, "switch", "--quiet", "-c", "feat/y")
+    write(work / "python" / "src" / "demo_proj" / "a.py", "x = 2\n")
+    commit(work, "change")
+    head = git(work, "rev-parse", "HEAD").strip()
+    git(work, "switch", "--quiet", "--detach", "origin/main")
+    git(work, "merge", "--quiet", "--no-ff", "--no-edit", head)
+    return head
+
+
+def test_gate_detached_without_an_event_asks_github(
+    work: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    head = ci_merge_checkout(work)
+    calls = github_pulls(work, monkeypatch, "feat/y", [], head)
+    assert gate(work) == 1
+    assert calls == [("api", f"repos/o/r/commits/{head}/pulls")]  # the merge's second parent
+    assert "without a fragment" in capsys.readouterr().err
+    github_pulls(work, monkeypatch, "feat/y", ["no-changelog"], head)
+    assert gate(work) == 0
+    github_pulls(work, monkeypatch, "release/next", [], head)
+    write(work / "python" / "pyproject.toml", pyproject("0.5.0"))
+    assert gate(work) == 0
+    assert "release/next: a release branch" in capsys.readouterr().out
+
+
+def test_gate_detached_at_a_commit_no_open_pr_heads_is_not_a_pr(
+    work: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    ci_merge_checkout(work)
+    github_pulls(work, monkeypatch, "feat/y", [], "0" * 40)  # a push to main: its PR is merged
+    assert gate(work) == 0
+    assert "not a pull request" in capsys.readouterr().out
+
+
+def test_gate_detached_reports_gh_failing(
+    work: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    ci_merge_checkout(work)
+    git(work, "remote", "set-url", "origin", "https://github.com/o/r.git")
+
+    def gh(root: Path, *args: str) -> str:
+        msg = f"gh {' '.join(args)}: not logged in"
+        raise DkError(msg)
+
+    monkeypatch.setattr(release, "gh", gh)
+    assert gate(work) == 1
+    assert "not logged in" in capsys.readouterr().err
+
+
+def test_gate_detached_off_github_stays_local(work: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    ci_merge_checkout(work)  # origin is a local path: no gh call, the merge-base rules apply
+
+    def gh(root: Path, *args: str) -> str:
+        raise AssertionError(args)
+
+    monkeypatch.setattr(release, "gh", gh)
+    assert gate(work) == 1
