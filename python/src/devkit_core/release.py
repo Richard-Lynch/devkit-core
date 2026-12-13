@@ -67,10 +67,18 @@ def semver(tag: str) -> Semver:
     Raises:
         DkError: ``tag`` is not ``vX.Y.Z``.
     """
-    found = VERSION.fullmatch(tag)
+    found = parse_semver(tag)
     if found is None:
         msg = f"{tag!r} is not vX.Y.Z, e.g. v1.2.0"
         raise DkError(msg)
+    return found
+
+
+def parse_semver(tag: str) -> Semver | None:
+    """``vX.Y.Z`` as numbers, None when it is not one."""
+    found = VERSION.fullmatch(tag)
+    if found is None:
+        return None
     major, minor, patch = (int(part) for part in found.groups())
     return major, minor, patch
 

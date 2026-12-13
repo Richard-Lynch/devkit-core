@@ -197,6 +197,38 @@ def collect(layout: Layout, tree: Tree) -> list[Fragment] | None:
     return out
 
 
+def declarations(
+    layout: Layout, version: release.Semver | None, tag: release.Semver | None
+) -> list[tuple[str, str]]:
+    """What declares public-API breaks since ``tag`` (`dk python api-check`): (source, text) pairs.
+
+    Each unreleased fragment of a major type (breaking, removed): every fragment in the working
+    tree is one since the last release, which deleted the ones before. And, on a 0.x release PR
+    (``version`` above a 0.x ``tag``), the Breaking and Removed groups of the prepared version's
+    CHANGELOG section: `prepare` moved the fragments there and bumped only the minor. A 1.x release
+    bumps the major, which declares every break by itself.
+
+    Raises:
+        DkError: a misnamed, empty or symlinked fragment.
+    """
+    tree = Tree(layout.facts.root)
+    found = [(f.rel, f.body) for f in collect(layout, tree) or [] if f.kind in MAJOR]
+    if version is None or tag is None or tag[0] != 0 or version <= tag:
+        return found
+    path = python_release.changelog(layout)
+    wanted = ".".join(map(str, version))
+    try:
+        section = python_release.notes(path.read_text() if path.is_file() else "", wanted)
+    except DkError:
+        return found
+    titles = {GROUPS[kind] for kind in MAJOR}
+    for group in re.split(r"^(?=### )", section, flags=re.MULTILINE):
+        title, _, body = group.partition("\n")
+        if title.removeprefix("### ").strip() in titles:
+            found.append((f"{layout.rel(path)} [{wanted}] {title.strip()}", body))
+    return found
+
+
 def pr_number(root: Path, rev: str, rel: str) -> int | None:
     """The PR that added ``rel``: ``(#N)`` ending the subject of the commit that added it."""
     subjects = git(root, "log", "--diff-filter=A", "--format=%s", rev, "--", rel).splitlines()
