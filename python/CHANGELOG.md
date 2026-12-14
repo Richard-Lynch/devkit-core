@@ -4,6 +4,14 @@ Releasing is merging a PR that bumps `[project].version` and adds its section he
 merge commit `v<version>` (git tags only; no PyPI).
 Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions: [SemVer](https://semver.org).
 
+## [0.9.1] - 2026-12-13
+
+### Fixed
+
+- `dk release fragment|prepare|pr|check-fragments` run in a repo with no `.copier-answers.yml`
+  (template-core itself, `--layout flat`): they need only the checkout, so they no longer refuse it.
+  A wrong answers file still fails as before. (#32)
+
 ## [0.9.0] - 2026-12-13
 
 ### Added
