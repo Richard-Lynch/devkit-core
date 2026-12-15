@@ -10,11 +10,11 @@ Runs on the host, like `dk repo`: it needs `gh`. The draft is markdown:
     python/pyproject.toml          (one repo-relative path per line)
 
 dk appends the facts (the repo's git remote, the template `_commit`, `stacks` and `kind`, the dk
-version) and the `dk template-why` block of each listed path, then files it in template-core
-(`TEMPLATE_CORE`) under the `friction` label: it searches the open friction issues for the title's
-words and comments on the first match, else creates the issue. It prints the URL. `--dry-run`
-prints the action and the whole body and writes nothing (the search still asks gh, unless
-`--no-search`, which also makes a real run create without looking for a duplicate).
+version) and the `dk template-why` block of each listed path, then files it in the template-core its
+`_src_path` names (`template_core`) under the `friction` label: it searches the open friction issues
+for the title's words and comments on the first match, else creates the issue. It prints the URL.
+`--dry-run` prints the action and the whole body and writes nothing (the search still asks gh,
+unless `--no-search`, which also makes a real run create without looking for a duplicate).
 
 `dk release tag` closes the loop: releasing template-core comments "fixed in vX.Y.Z" on every
 friction issue closed since the previous tag.
@@ -31,7 +31,9 @@ from urllib.parse import urlsplit
 from devkit_core import __version__, facts, template_why
 from devkit_core.facts import DkError
 
-TEMPLATE_CORE = "Richard-Lynch/template-core"
+# The template's repo name. Its owner is whichever account the repo was rendered from (its
+# answers' `_src_path`), never a literal: the fleet may move to an organisation.
+TEMPLATE = "template-core"
 LABEL = "friction"
 SECTIONS = ("What happened", "Expected", "Workaround", "Paths")
 REQUIRED = ("What happened", "Expected")  # the others may be empty
@@ -183,11 +185,32 @@ def body(root: Path, draft: Draft) -> str:
     )
 
 
+def template_core(root: Path) -> str:
+    """``owner/template-core``: the template this repo was rendered from (`_src_path`).
+
+    `gh:owner/repo` or any GitHub remote URL `slug` reads; the source itself is never echoed (a
+    URL may carry a token).
+
+    Raises:
+        DkError: no answers file, or its `_src_path` is not template-core on GitHub.
+    """
+    source = str(facts.load(root).answers.get("_src_path") or "").strip()
+    name = source.removeprefix("gh:") if source.startswith("gh:") else slug(source)
+    owner, _, repo = name.removesuffix(".git").partition("/")
+    if repo != TEMPLATE or not SLUG.fullmatch(name):
+        msg = (
+            f"{facts.ANSWERS}: _src_path is not template-core on GitHub (gh:<owner>/template-core);"
+            " file the issue there by hand"
+        )
+        raise DkError(msg)
+    return f"{owner}/{TEMPLATE}"
+
+
 def search(root: Path, title: str) -> tuple[int, str] | None:
     """The first open friction issue whose title has the title's words: (number, url)."""
     words = " ".join(WORD.findall(title))
     out = gh(
-        root, "issue", "list", "-R", TEMPLATE_CORE, "--label", LABEL, "--state", "open",
+        root, "issue", "list", "-R", template_core(root), "--label", LABEL, "--state", "open",
         "--search", f"{words} in:title", "--json", "number,title,url",
     )  # fmt: skip
     found = json.loads(out or "[]")
@@ -200,12 +223,13 @@ def search(root: Path, title: str) -> tuple[int, str] | None:
 def main(root: Path, draft_path: Path, *, dry_run: bool, no_search: bool) -> int:
     draft = parse(draft_path)
     text = body(root, draft)
+    template = template_core(root)
     match = None if no_search else search(root, draft.title)
     if dry_run:
         action = (
             f"comment on #{match[0]} ({match[1]})"
             if match is not None
-            else f"create {draft.title!r} in {TEMPLATE_CORE} with the label {LABEL}"
+            else f"create {draft.title!r} in {template} with the label {LABEL}"
         )
         print(f"dry run: would {action}; nothing written\n\n{text}", end="")
         return 0
@@ -219,13 +243,13 @@ def main(root: Path, draft_path: Path, *, dry_run: bool, no_search: bool) -> int
                 "comment",
                 str(match[0]),
                 "-R",
-                TEMPLATE_CORE,
+                template,
                 "--body-file",
                 file.name,
             )
         else:
             url = gh(
-                root, "issue", "create", "-R", TEMPLATE_CORE, "--title", draft.title,
+                root, "issue", "create", "-R", template, "--title", draft.title,
                 "--label", LABEL, "--body-file", file.name,
             )  # fmt: skip
     print(url.strip())

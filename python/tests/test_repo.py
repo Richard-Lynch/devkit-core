@@ -214,6 +214,48 @@ def test_apply_deletes_an_undeclared_ruleset_but_not_the_organisations(declared:
     ]
 
 
+class OrgGitHub(FakeGitHub):
+    """The same fake, for a repo in an organisation: every path under that owner's name."""
+
+    NAME = "code-is-magic/r"
+
+    def __init__(self, root: Path, table: Api) -> None:
+        moved = {
+            (m, p.replace("repos/o/r", f"repos/{self.NAME}", 1)): v for (m, p), v in table.items()
+        }
+        super().__init__(root, moved)
+
+    def name(self) -> str:
+        return self.NAME
+
+
+def with_org_rulesets(table: Api) -> Api:
+    """GitHub for a repo in an organisation: its own rulesets plus the org's, one named like a
+    declared one (the org root's default-branch ruleset)."""
+    own = table["GET", "repos/o/r/rulesets"]
+    assert isinstance(own, list)
+    table["GET", "repos/o/r/rulesets"] = [
+        *({**r, "source_type": "Repository"} for r in own),
+        {"name": "org-default-branch", "id": 90, "source_type": "Organization"},
+        {"name": "main", "id": 91, "source_type": "Organization"},
+    ]
+    return table
+
+
+@pytest.mark.parametrize("action", ["check", "apply"])
+def test_an_org_repo_is_checked_under_its_own_name_and_the_orgs_rulesets_are_left_alone(
+    declared: Path, action: str, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """https://github.com/Richard-Lynch/IaaC/issues/934: the owner is the repo's own (gh), never
+    a default; organisation-sourced rulesets are neither drift nor deleted."""
+    github = OrgGitHub(declared, with_org_rulesets(matching_api(declared)))
+    assert repo.main(declared, action, github) == 0
+    assert capsys.readouterr().out == "code-is-magic/r: matches .github/\n"
+    assert all(path.startswith("repos/code-is-magic/r") for _, path in github.writes)
+    assert not [w for w in github.writes if w[0] == "DELETE"]
+    assert not [w for w in github.writes if w[1].endswith(("/rulesets/90", "/rulesets/91"))]
+
+
 def test_only_the_undeclared_ruleset_goes_beside_a_tag_ruleset(declared: Path, put: Writer) -> None:
     """Every repo also declares its version-tags ruleset (target tag): it stays."""
     tags = {"name": "version-tags", "target": "tag", "enforcement": "active", "rules": []}

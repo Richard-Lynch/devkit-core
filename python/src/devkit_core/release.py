@@ -18,10 +18,10 @@ that repins them to the release, the second, after it is squash-merged, tags. Ta
 annotated tag VERSION on HEAD and pushes it to origin; `--dry-run` runs every check and says what
 it would do, writing nothing.
 
-Releasing template-core itself (`gh repo view` names `friction.TEMPLATE_CORE`) closes the friction
-loop: after the push, every `friction` issue closed since the previous tag's date gets a comment,
-"fixed in VERSION: take it with `make update`". Any other repo skips this, so nobody passes a flag
-and no other repo can comment there by mistake.
+Releasing template-core itself (`gh repo view` names `friction.TEMPLATE`, under any owner) closes
+the friction loop: after the push, every `friction` issue closed since the previous tag's date gets
+a comment, "fixed in VERSION: take it with `make update`". Any other repo skips this, so nobody
+passes a flag and no other repo can comment there by mistake.
 """
 
 import json
@@ -34,7 +34,7 @@ from pathlib import Path
 from devkit_core import selfpins
 from devkit_core.classify import RULES, git, load_rules, matches
 from devkit_core.facts import DkError
-from devkit_core.friction import LABEL, TEMPLATE_CORE
+from devkit_core.friction import LABEL, TEMPLATE
 
 VERSION = re.compile(r"v(\d+)\.(\d+)\.(\d+)")
 SHOWN = 3  # failing CI runs named in a refusal
@@ -244,8 +244,8 @@ def check_pyproject(root: Path, version: str) -> None:
         raise DkError(msg)
 
 
-def fixed_friction(root: Path, previous: str | None) -> list[int]:
-    """The friction issues closed since ``previous`` was tagged (every closed one without it).
+def fixed_friction(root: Path, template: str, previous: str | None) -> list[int]:
+    """``template``'s friction issues closed since ``previous`` was tagged (all closed without it).
 
     Raises:
         DkError: gh failed or answered with an unexpected shape.
@@ -259,7 +259,7 @@ def fixed_friction(root: Path, previous: str | None) -> list[int]:
         since = datetime.fromisoformat(stamp.strip())
         query += ["--search", f"closed:>={since.date().isoformat()}"]
     out = gh(
-        root, "issue", "list", "-R", TEMPLATE_CORE, "--label", LABEL, *query,
+        root, "issue", "list", "-R", template, "--label", LABEL, *query,
         "--json", "number,closedAt",
     )  # fmt: skip
     issues = json.loads(out or "[]")
@@ -282,12 +282,13 @@ def announce(root: Path, version: str, previous: str | None) -> None:
     """
     try:
         name = gh(root, "repo", "view", "--json", "nameWithOwner", "--jq", ".nameWithOwner")
-        if name.strip() != TEMPLATE_CORE:
+        template = name.strip()
+        if template.rpartition("/")[2] != TEMPLATE:
             return
-        fixed = fixed_friction(root, previous)
+        fixed = fixed_friction(root, template, previous)
         for number in fixed:
             text = f"fixed in {version}: take it with `make update`"
-            gh(root, "issue", "comment", str(number), "-R", TEMPLATE_CORE, "--body", text)
+            gh(root, "issue", "comment", str(number), "-R", template, "--body", text)
     except DkError as error:
         msg = f"pushed {version}, but commenting on friction issues failed: {error}"
         raise DkError(msg) from None
