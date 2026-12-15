@@ -34,6 +34,8 @@ notes.txt
 
 
 type Calls = list[tuple[str, ...]]
+# The template the conftest repo's answers name (`_src_path: gh:Richard-Lynch/template-core`).
+TEMPLATE_CORE = "Richard-Lynch/template-core"
 
 
 def stub_gh(monkeypatch: pytest.MonkeyPatch, found: object) -> Calls:
@@ -46,7 +48,7 @@ def stub_gh(monkeypatch: pytest.MonkeyPatch, found: object) -> Calls:
             calls.append((Path(args[args.index("--body-file") + 1]).read_text(),))
         if args[:2] == ("issue", "list"):
             return json.dumps(found)
-        return f"https://github.com/{friction.TEMPLATE_CORE}/issues/9\n"
+        return f"https://github.com/{TEMPLATE_CORE}/issues/9\n"
 
     monkeypatch.setattr(friction, "gh", gh)
     return calls
@@ -110,9 +112,9 @@ def test_creates_the_issue_with_the_label(
 ) -> None:
     calls = stub_gh(monkeypatch, [])
     assert dk(repo, draft) == 0
-    assert capsys.readouterr().out == f"https://github.com/{friction.TEMPLATE_CORE}/issues/9\n"
+    assert capsys.readouterr().out == f"https://github.com/{TEMPLATE_CORE}/issues/9\n"
     create = calls[1]
-    assert create[:4] == ("issue", "create", "-R", friction.TEMPLATE_CORE)
+    assert create[:4] == ("issue", "create", "-R", TEMPLATE_CORE)
     assert create[4:6] == ("--title", "make update conflicts on the Makefile")
     assert create[6:8] == ("--label", "friction")
     assert "## Facts (dk friction)" in calls[2][0]
@@ -123,8 +125,58 @@ def test_comments_on_a_matching_open_issue(
 ) -> None:
     calls = stub_gh(monkeypatch, [{"number": 7, "title": "x", "url": "https://u/7"}])
     assert dk(repo, draft) == 0
-    assert calls[1][:5] == ("issue", "comment", "7", "-R", friction.TEMPLATE_CORE)
+    assert calls[1][:5] == ("issue", "comment", "7", "-R", TEMPLATE_CORE)
     assert capsys.readouterr().out.endswith("/issues/9\n")
+
+
+@pytest.mark.parametrize(
+    ("source", "template"),
+    [
+        ("gh:code-is-magic/template-core", "code-is-magic/template-core"),
+        ("https://github.com/code-is-magic/template-core.git", "code-is-magic/template-core"),
+        ("git@github.com:some-one/template-core.git", "some-one/template-core"),
+        ("ssh://git@github.com/some-one/template-core.git", "some-one/template-core"),
+    ],
+)
+def test_the_issue_goes_to_the_template_the_repo_came_from(
+    repo: Path, draft: Path, monkeypatch: pytest.MonkeyPatch, source: str, template: str
+) -> None:
+    """The template's owner is the repo's `_src_path`, never a literal: after the fleet moves to
+    an organisation, a repo updated from there files its friction there."""
+    answers = repo / ".copier-answers.yml"
+    answers.write_text(answers.read_text().replace(f"gh:{TEMPLATE_CORE}", source))
+    calls = stub_gh(monkeypatch, [])
+    assert dk(repo, draft) == 0
+    assert calls[0][:4] == ("issue", "list", "-R", template)
+    assert calls[1][:4] == ("issue", "create", "-R", template)
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        "/Users/me/code/template-core",
+        "gh:me/other-template",
+        "https://user:secret-token@gitlab.com/me/template-core.git",
+    ],
+)
+def test_a_repo_not_rendered_from_template_core_on_github_is_refused(
+    repo: Path,
+    draft: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    source: str,
+) -> None:
+    answers = repo / ".copier-answers.yml"
+    answers.write_text(answers.read_text().replace(f"gh:{TEMPLATE_CORE}", source))
+    calls = stub_gh(monkeypatch, [])
+    assert dk(repo, draft) == 1
+    err = capsys.readouterr().err
+    assert err == (
+        "dk: .copier-answers.yml: _src_path is not template-core on GitHub"
+        " (gh:<owner>/template-core); file the issue there by hand\n"
+    )
+    assert "secret" not in err
+    assert calls == []
 
 
 @pytest.mark.parametrize(

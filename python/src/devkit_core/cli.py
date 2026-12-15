@@ -296,7 +296,7 @@ def parser() -> argparse.ArgumentParser:
     report = sub(
         commands.add_parser,
         "friction",
-        f"file a friction draft in {friction.TEMPLATE_CORE}, with the facts (host)",
+        "file a friction draft in the template-core this repo came from, with the facts (host)",
         "friction",
     )
     report.add_argument("draft", type=Path, metavar="DRAFT.md")
