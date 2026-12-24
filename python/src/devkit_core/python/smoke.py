@@ -37,7 +37,9 @@ SETTING: Final = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 # How much of a failed app's log is shown: its last lines, and at most so many characters of them.
 LOG_LINES: Final = 50
 LOG_CHARS: Final = 10_000
-URL_PASSWORD: Final = re.compile(r"(://[^\s:/@]*):[^\s@]+@")
+# A user name can be a token, and a password can hold a raw `@` or `/`: up to the last `@`.
+URL_LOGIN: Final = re.compile(r"://(?:[^\s/?#:]*:\S*|[^\s/?#]*)@")
+REFERENCE: Final = re.compile(r"(?<![a-z0-9+.-])op://", re.IGNORECASE)
 # Healthy is not yet answering: right after a fresh build on a loaded host, `docker exec` has
 # printed nothing (exit 0). Each pause before the next try; the try after the last one is final.
 MCP_BACKOFF_S: Final = (1, 2, 4, 8)
@@ -97,13 +99,19 @@ def docker_in(cwd: Path) -> Docker:
 def last_log(docker: Docker, container: str) -> str:
     """The end of the container's log, for an error that CI may show to anyone.
 
-    A password in a URL is masked: this checkout's DATABASE_URL can be a real one. The mark before
-    each line says that it is the app's, and keeps a GitHub runner from obeying a `::command::`.
+    A login in a URL is masked: this checkout's DATABASE_URL can be a real one. The mark before each
+    line says that it is the app's (or docker's, when the log can't be read), and keeps a GitHub
+    runner from obeying a `::command::`.
     """
-    text = URL_PASSWORD.sub(r"\1:***@", docker("logs", "--tail", str(LOG_LINES), container))
+    what = "The end of its log"
+    try:
+        text = docker("logs", "--tail", str(LOG_LINES), container)
+    except SmokeError as error:  # the caller's error still says why the app failed
+        what, text = "Its log could not be read", str(error)
     if not text:
         return "It logged nothing."
-    return f"The end of its log:\n{textwrap.indent(text[-LOG_CHARS:], '| ', lambda _line: True)}"
+    text = URL_LOGIN.sub("://***@", text)[-LOG_CHARS:]
+    return f"{what}:\n{textwrap.indent(text, '| ', lambda _line: True)}"
 
 
 def wait_until_healthy(
@@ -185,10 +193,11 @@ def made_up_settings(layout: Layout) -> dict[str, str]:
         raise SmokeError(msg)
     for name, value in table.items():
         if not SETTING.fullmatch(name):
-            why = "is not the name of an environment variable"
-        elif not isinstance(value, str):
+            msg = f"{where}: {name!r} is not the name of an environment variable"
+            raise SmokeError(msg)
+        if not isinstance(value, str):
             why = 'must be a string, as in an environment: "8080", "true"'
-        elif "op://" in value.lower():
+        elif REFERENCE.search(value):
             why = "is a 1Password reference; smoke gets no secret, so make a value up"
         elif name == "DATABASE_URL" and "db" in layout.facts.stacks:
             why = "is this checkout's database, which smoke sets itself: take the line out"

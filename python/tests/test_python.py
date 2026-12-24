@@ -339,13 +339,56 @@ def test_smoke_shows_a_bounded_log_without_passwords() -> None:
     docker = FakeDocker([], {}, log)
     assert smoke.last_log(docker, "c1") == (
         "The end of its log:\n| ::error::x\n| \n"
-        "| to postgresql://app:***@db:5432/app and http://h:80/ failed"
+        "| to postgresql://***@db:5432/app and http://h:80/ failed"
     )
     assert docker.calls == [("logs", "--tail", "50", "c1")]
     long = smoke.last_log(FakeDocker([], {}, "a" * smoke.LOG_CHARS + "end"), "c1")
     assert len(long) < smoke.LOG_CHARS + 50
     assert long.endswith("aend")
     assert smoke.last_log(FakeDocker([], {}, ""), "c1") == "It logged nothing."
+
+
+@pytest.mark.parametrize(
+    "login", ["app:pw", ":pw", "app:p@ss", "app:p/s?s#", "a@corp:p@/s", "token", "to@ken"]
+)
+def test_smoke_masks_every_login_in_a_url(login: str) -> None:
+    log = f"at x://{login}@db/app, https://h/a?b=c and me@h.example"
+    shown = smoke.last_log(FakeDocker([], {}, log), "c1").splitlines()
+    assert shown[1:] == ["| at x://***@db/app, https://h/a?b=c and me@h.example"]
+
+
+class Stopped(FakeDocker):
+    """`docker <command>` fails with ``error``."""
+
+    def __init__(self, command: str, error: BaseException) -> None:
+        super().__init__(["exited 3"], {})
+        self.command = command
+        self.error = error
+
+    def __call__(self, *args: str) -> str:
+        out = super().__call__(*args)
+        if args[0] == self.command:
+            raise self.error
+        return out
+
+
+def test_smoke_says_why_the_app_failed_without_its_log(layout: Layout) -> None:
+    error = SmokeError("docker logs failed (1):\n::error::no log at x://app:pw@h/")
+    docker = Stopped("logs", error)
+    with pytest.raises(SmokeError) as raised:
+        smoke.main(layout, docker)
+    assert str(raised.value) == (
+        "the app exited with status 3 before it was healthy. Its log could not be read:\n"
+        "| docker logs failed (1):\n| ::error::no log at x://***@h/"
+    )
+    assert docker.calls[-1] == ("rm", "--force", "c1")
+
+
+def test_smoke_interrupted_still_removes_the_container(layout: Layout) -> None:
+    docker = Stopped("inspect", KeyboardInterrupt())
+    with pytest.raises(KeyboardInterrupt):
+        smoke.main(layout, docker)
+    assert docker.calls[-1] == ("rm", "--force", "c1")
 
 
 def test_smoke_gives_the_app_its_made_up_settings(
@@ -374,7 +417,8 @@ def test_smoke_gives_the_app_its_made_up_settings(
         ("", r"must hold one table, \[made-up-settings\]"),
         ("made-up-settings = 1\n", "must hold one table"),
         ("[made-up-settings]\n[more]\n", "must hold one table"),
-        ("[made-up-settings]\n'A B' = 'canary'\n", "A B is not the name of an environment"),
+        ("[made-up-settings]\n'A B' = 'canary'\n", "'A B' is not the name of an environment"),
+        ('[made-up-settings]\n"A\\n::x" = "canary"\n', r"'A\\n::x' is not the name"),
         ("[made-up-settings]\nPORT = 80\n", "PORT must be a string"),
         ("[made-up-settings]\nKEY = 'op://canary/a/b'\n", "KEY is a 1Password reference"),
         ("[made-up-settings]\nKEY = ' OP://canary/a/b'\n", "KEY is a 1Password reference"),
@@ -400,6 +444,14 @@ def test_smoke_lets_an_app_without_the_db_stack_name_its_own_database(
 ) -> None:
     put("python/smoke.toml", "[made-up-settings]\nDATABASE_URL = 'sqlite://'\n")
     assert smoke.made_up_settings(layout) == {"DATABASE_URL": "sqlite://"}
+
+
+@pytest.mark.parametrize("url", ["https://shop://x", "desktop://callback", "x-op://y"])
+def test_smoke_takes_a_url_whose_scheme_only_ends_like_a_reference(
+    layout: Layout, put: Writer, url: str
+) -> None:
+    put("python/smoke.toml", f"[made-up-settings]\nAPP_URL = '{url}'\n")
+    assert smoke.made_up_settings(layout) == {"APP_URL": url}
 
 
 def test_smoke_is_for_apps(repo: Path, put: Writer) -> None:

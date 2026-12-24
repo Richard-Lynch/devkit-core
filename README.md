@@ -77,7 +77,7 @@ MY_APP_TOKENS = '{"made-up-token": "smoke"}'
 
 Every value is a string. No other table is allowed, a value with a 1Password reference (`op://`) is
 refused, and nothing is taken from the environment. The names are printed, the values aren't, but
-the app's log is shown when it fails: at most 50 lines, with a password in a URL masked.
+the app's log is shown when it fails: at most 50 lines, with a login in a URL masked.
 
 ### Module rules (`dk deps`)
 
