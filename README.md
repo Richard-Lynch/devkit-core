@@ -25,10 +25,10 @@ that subdirectory; releases up to v0.6.x had it at the root, without the fragmen
 
 ```bash
 # in a dev image (template-core's Dockerfile does this, Renovate-annotated)
-uv tool install "git+https://github.com/Richard-Lynch/devkit-core@<sha>#subdirectory=python"  # vX.Y.Z
+uv tool install "git+https://github.com/code-is-magic/devkit-core@<sha>#subdirectory=python"  # vX.Y.Z
 
 # on the host, for what must not run in the container (an admin gh token for `repo apply`)
-uvx --from "git+https://github.com/Richard-Lynch/devkit-core@<sha>#subdirectory=python" --python 3.14 dk repo apply
+uvx --from "git+https://github.com/code-is-magic/devkit-core@<sha>#subdirectory=python" --python 3.14 dk repo apply
 ```
 
 ## Commands

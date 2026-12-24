@@ -2,7 +2,7 @@
 # Seeded by template-core: yours. Validated frontmatter (a flat YAML subset, one key per line).
 name: devkit-core
 summary: "Versioned behaviour for template-core repos: the dk CLI"
-owner: "@Richard-Lynch"
+owner: "@code-is-magic/maintainers"
 stacks: [python]
 entrypoints: [make]
 ---
