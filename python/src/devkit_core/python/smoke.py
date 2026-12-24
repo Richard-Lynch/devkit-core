@@ -255,7 +255,8 @@ def main(layout: Layout, docker: Docker | None = None) -> int:
     joins = database(facts)  # before the build: a missing database fails fast
     if given := made_up_settings(layout):
         names = ", ".join(given)
-        print(f"made-up settings from {layout.rel(layout.stack / SETTINGS_FILE)}: {names}")
+        where = layout.rel(layout.stack / SETTINGS_FILE)
+        print(f"made-up settings from {where}: {names}", flush=True)  # above an error, in CI too
     settings = [arg for name, value in given.items() for arg in ("--env", f"{name}={value}")]
     run("build", "--target", "prod", "--label", label, "--tag", tag, ".")
     container = run("run", "--detach", *joins, *settings, tag)
