@@ -1,1 +1,0 @@
-`dk python smoke` shows the end of the log of an app that never gets healthy, its stderr too, which was dropped, and says whether it exited, and with which status, or is still running (https://github.com/Richard-Lynch/template-core/issues/268).

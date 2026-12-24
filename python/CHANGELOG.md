@@ -4,6 +4,20 @@ Releasing is merging a PR that bumps `[project].version` and adds its section he
 merge commit `v<version>` (git tags only; no PyPI).
 Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions: [SemVer](https://semver.org).
 
+## [0.10.0] - 2026-12-24
+
+### Added
+
+- `dk python smoke` gives the app the made-up settings in the project's own `python/smoke.toml` (`[made-up-settings]`), so an app that refuses to start without a setting can pass; a 1Password reference is refused (https://github.com/Richard-Lynch/template-core/issues/268). (#41)
+
+### Changed
+
+- `dk friction` files in the template-core the repo's `_src_path` names (`gh:<owner>/template-core`), and `dk release tag` closes the friction loop for template-core under any owner, so both keep working when the fleet moves to an organisation; a repo whose `_src_path` is not template-core on GitHub is refused with a one-line error. (#36)
+
+### Fixed
+
+- `dk python smoke` shows the end of the log of an app that never gets healthy, its stderr too, which was dropped, and says whether it exited, and with which status, or is still running (https://github.com/Richard-Lynch/template-core/issues/268). (#41)
+
 ## [0.9.1] - 2026-12-13
 
 ### Fixed
