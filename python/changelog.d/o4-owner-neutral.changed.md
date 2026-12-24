@@ -1,1 +1,0 @@
-`dk friction` files in the template-core the repo's `_src_path` names (`gh:<owner>/template-core`), and `dk release tag` closes the friction loop for template-core under any owner, so both keep working when the fleet moves to an organisation; a repo whose `_src_path` is not template-core on GitHub is refused with a one-line error.

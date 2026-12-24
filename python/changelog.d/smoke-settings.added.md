@@ -1,1 +1,0 @@
-`dk python smoke` gives the app the made-up settings in the project's own `python/smoke.toml` (`[made-up-settings]`), so an app that refuses to start without a setting can pass; a 1Password reference is refused (https://github.com/Richard-Lynch/template-core/issues/268).
