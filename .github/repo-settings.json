@@ -14,5 +14,12 @@
     "testpypi": { "branches": ["main"] },
     "pypi": { "branches": ["main"] }
   },
-  "pages": null
+  "pages": null,
+  "labels": [
+    {
+      "name": "no-changelog",
+      "color": "ededed",
+      "description": "Users see no change: the changelog fragments check skips this PR"
+    }
+  ]
 }
