@@ -52,7 +52,7 @@ or at the repo root as before template-core v2). Errors are one line on stderr, 
 | `dk module kinds`                              | list the kinds, each with the `# summary:` line of its copier.yml |
 | `dk module remove NAME [--keep-code]`          | delete the module's code and tests (`--keep-code`: keep them), drop its import and `build_NAME(),` from registry.py, rewrite REPO.md's index. Idempotent (finishes what copier started); refuses `common` and a module still imported |
 | `dk stack add\|remove NAME`                   | switch a stack on (with its seeds: `-d reseed=[NAME]`) or off (deleting its directory and the seeds it put elsewhere, found by rendering the template with and without it) by `copier update` at the repo's current template version; refuses a dirty tree; then sets REPO.md's `stacks` and rewrites its index (`make add-stack`/`remove-stack`) |
-| `dk python smoke`                              | build the prod image, wait for healthy, probe `/mcp`, remove it (apps)                                                                                                                                  |
+| `dk python smoke`                              | build the prod image, wait for healthy, probe `/mcp`, remove it (apps); with the [made-up settings](#settings-for-dk-python-smoke) of `python/smoke.toml`. An app that never gets healthy: whether it exited (its status) or still runs, and the end of its log |
 | `dk python api-check [MODULE...]`              | griffe: fail on a public-API break since the newest `v*` tag, in the whole package or only the named modules (default: `[tool.devkit] api` in pyproject.toml); passes a declared break: `[project].version` a major above the tag (every break), or each broken object's dotted path (`pkg.mod.func`) named in a `breaking`/`removed` fragment |
 | `dk python release status\|notes`              | release facts for CI: version + released?, the CHANGELOG section (`python/CHANGELOG.md` if present, else the root's)                                                                                                                                        |
 | `dk release classify [--rules F] [--base REF]` | the diff since the last tag: `pin-bump-only` (exit 0, auto-tag), `shipped-surface` (1, manual release), `template-update-only` / `none` (2, refuse)                                                     |
@@ -63,6 +63,21 @@ or at the repo root as before template-core v2). Errors are one line on stderr, 
 | `dk release check-fragments [--base REF] [--no-changelog]` | the PR gate: outside `release/*`, fail on a `[project].version` or CHANGELOG version-heading change, and on a shipped change without a fragment unless the PR is labelled `no-changelog` |
 | `dk template-why FILE...`                     | per file: its owner (`owned`/`seeded` from its header marker; `example` for the hello module; `owned` for a headerless file the template renders at the answers' `_commit`, rendered by copier into a temp dir; else `project`), its layer (its top directory when a stack, else `core`), the template version, and whether an owned file is edited locally (an update will conflict). Offline; without copier it answers from the markers and says the render was skipped |
 | `dk friction DRAFT.md [--dry-run] [--no-search]` | on the host: file a friction draft (`# title`, `## What happened`, `## Expected`, `## Workaround`, `## Paths`) in template-core with the label `friction`, adding the repo, `_commit`, stacks, kind, dk version and each path's `template-why` block; comment on the first open friction issue whose title has the draft's words instead of creating one. `--dry-run` prints the action and body; `--no-search` skips the duplicate search |
+
+### Settings for `dk python smoke`
+
+The app starts with no setting but the db stack's `DATABASE_URL`. One that refuses to start without
+another gets it from the project's own `python/smoke.toml`, which is committed:
+
+```toml
+# Made up for `make smoke`: anyone who can read this repo reads these. Never a real credential.
+[made-up-settings]
+MY_APP_TOKENS = '{"made-up-token": "smoke"}'
+```
+
+Every value is a string. No other table is allowed, a value with a 1Password reference (`op://`) is
+refused, and nothing is taken from the environment. The names are printed, the values aren't, but
+the app's log is shown when it fails: at most 50 lines, with a password in a URL masked.
 
 ### Module rules (`dk deps`)
 

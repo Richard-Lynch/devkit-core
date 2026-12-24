@@ -150,11 +150,12 @@ def test_flat_layout_reads_the_root_pyproject(repo: Path, put: Writer) -> None:
 
 
 class FakeDocker:
-    """Answers docker subcommands; records every call."""
+    """Answers docker subcommands; records every call. A health of `exited 3` is an exited app's."""
 
-    def __init__(self, health: list[str], reply: object) -> None:
+    def __init__(self, health: list[str], reply: object, log: str = "the logs") -> None:
         self.health = health
         self.reply = reply
+        self.log = log
         self.calls: list[tuple[str, ...]] = []
 
     def __call__(self, *args: str) -> str:
@@ -163,16 +164,24 @@ class FakeDocker:
             case "run":
                 return "c1"
             case "inspect":
-                return json.dumps([{"State": {"Health": {"Status": self.health.pop(0)}}}])
+                health, _, exited = self.health.pop(0).partition(" ")
+                status = {"Status": "unhealthy" if exited else health}  # as Docker reports it
+                state = {"Running": not exited, "ExitCode": int(exited or 0), "Health": status}
+                return json.dumps([{"State": state}])
             case "exec":
                 return json.dumps(self.reply)
             case "logs":
-                return "the logs"
+                return self.log
             case _:
                 return ""
 
 
 MCP_REPLY = {"result": {"serverInfo": {"name": "demo"}}}
+
+
+@pytest.fixture
+def no_sleep(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(smoke.time, "sleep", lambda _s: None)
 
 
 def test_smoke_builds_probes_and_removes(
@@ -248,10 +257,21 @@ def test_smoke_skips_mcp_when_the_app_does_not_serve_it(layout: Layout, put: Wri
 @pytest.mark.parametrize(
     ("health", "reply", "why"),
     [
-        (["unhealthy"], MCP_REPLY, "container is unhealthy:\nthe logs"),
+        (
+            ["starting", "exited 3"],
+            MCP_REPLY,
+            r"exited with status 3 before it was healthy\. The end of its log:\n\| the logs$",
+        ),
+        (["exited 0"], MCP_REPLY, "exited with status 0 before it was healthy"),
+        (
+            ["unhealthy"],
+            MCP_REPLY,
+            r"is running, but its health check \(GET /healthz\) fails\. The end .*:\n\| the logs$",
+        ),
         (["healthy"], {"error": {}}, "MCP initialize returned no serverInfo"),
     ],
 )
+@pytest.mark.usefixtures("no_sleep")
 def test_smoke_failures_still_remove_the_container(
     layout: Layout, health: list[str], reply: object, why: str
 ) -> None:
@@ -309,8 +329,77 @@ def test_smoke_does_not_retry_an_mcp_reply() -> None:
 def test_smoke_times_out(layout: Layout, monkeypatch: pytest.MonkeyPatch) -> None:
     clock = iter([0.0, smoke.TIMEOUT_S + 1.0])
     monkeypatch.setattr(smoke.time, "monotonic", lambda: next(clock))
-    with pytest.raises(SmokeError, match="container is starting"):
+    with pytest.raises(SmokeError, match="is running, but was not healthy within 60 seconds"):
         smoke.wait_until_healthy(FakeDocker(["starting"], {}), "c1", sleep=lambda _s: None)
+
+
+def test_smoke_shows_a_bounded_log_without_passwords() -> None:
+    """Anyone can read a public repo's CI: the log is the app's, whatever it wrote."""
+    log = "::error::x\n\nto postgresql://app:s3cr3t%2F@db:5432/app and http://h:80/ failed"
+    docker = FakeDocker([], {}, log)
+    assert smoke.last_log(docker, "c1") == (
+        "The end of its log:\n| ::error::x\n| \n"
+        "| to postgresql://app:***@db:5432/app and http://h:80/ failed"
+    )
+    assert docker.calls == [("logs", "--tail", "50", "c1")]
+    long = smoke.last_log(FakeDocker([], {}, "a" * smoke.LOG_CHARS + "end"), "c1")
+    assert len(long) < smoke.LOG_CHARS + 50
+    assert long.endswith("aend")
+    assert smoke.last_log(FakeDocker([], {}, ""), "c1") == "It logged nothing."
+
+
+def test_smoke_gives_the_app_its_made_up_settings(
+    layout: Layout, put: Writer, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """template-core#268. Only the file's: not a variable of the caller's environment."""
+    monkeypatch.setenv("CHECKOUT_ID", "abc")
+    monkeypatch.setenv("SECRET_API_KEY", "op://vault/item/field")
+    monkeypatch.setenv("API_KEY", "real")
+    put("python/smoke.toml", '[made-up-settings]\nAPP_TOKENS = \'{"t": "$1"}\'\nAPP_URL = ""\n')
+    docker = FakeDocker(["healthy"], MCP_REPLY)
+    assert smoke.main(layout, docker) == 0
+    assert docker.calls[1] == (
+        "run", "--detach", "--env", 'APP_TOKENS={"t": "$1"}', "--env", "APP_URL=",
+        "demo-proj:smoke-abc",
+    )  # fmt: skip
+    out = capsys.readouterr().out
+    assert out.startswith("made-up settings from python/smoke.toml: APP_TOKENS, APP_URL\n")
+    assert "$1" not in out
+
+
+@pytest.mark.parametrize(
+    ("text", "why"),
+    [
+        ("[made-up-settings\n", "is not valid TOML"),
+        ("", r"must hold one table, \[made-up-settings\]"),
+        ("made-up-settings = 1\n", "must hold one table"),
+        ("[made-up-settings]\n[more]\n", "must hold one table"),
+        ("[made-up-settings]\n'A B' = 'canary'\n", "A B is not the name of an environment"),
+        ("[made-up-settings]\nPORT = 80\n", "PORT must be a string"),
+        ("[made-up-settings]\nKEY = 'op://canary/a/b'\n", "KEY is a 1Password reference"),
+        ("[made-up-settings]\nKEY = ' OP://canary/a/b'\n", "KEY is a 1Password reference"),
+        ('[made-up-settings]\nKEY = \'{"a": "op://canary/a/b"}\'\n', "KEY is a 1Password"),
+        ("[made-up-settings]\nDATABASE_URL = 'canary'\n", "DATABASE_URL is this checkout's"),
+    ],
+)
+def test_smoke_refuses_settings_before_it_builds(
+    layout: Layout, put: Writer, monkeypatch: pytest.MonkeyPatch, text: str, why: str
+) -> None:
+    monkeypatch.setenv("CHECKOUT_ID", "demo-abc")
+    monkeypatch.setenv("DATABASE_URL", "postgresql://app:app@db:5432/app")
+    put("python/smoke.toml", text)
+    docker = FakeDocker([], {})
+    with pytest.raises(SmokeError, match=rf"^python/smoke\.toml:? {why}") as raised:
+        smoke.main(with_db(layout), docker)
+    assert "canary" not in str(raised.value)
+    assert docker.calls == []
+
+
+def test_smoke_lets_an_app_without_the_db_stack_name_its_own_database(
+    layout: Layout, put: Writer
+) -> None:
+    put("python/smoke.toml", "[made-up-settings]\nDATABASE_URL = 'sqlite://'\n")
+    assert smoke.made_up_settings(layout) == {"DATABASE_URL": "sqlite://"}
 
 
 def test_smoke_is_for_apps(repo: Path, put: Writer) -> None:
@@ -337,6 +426,19 @@ def test_docker_runs_in_the_stack_and_fails_loudly(
     assert seen[0]["stdin"] == subprocess.DEVNULL
     with pytest.raises(SmokeError, match=r"docker build failed \(2\):\n out \nerr"):
         docker("build")
+
+
+def test_docker_logs_include_what_the_app_wrote_to_stderr(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A startup error goes to stderr, which was dropped: template-core#268."""
+    cli = tmp_path / "docker"
+    cli.write_text("#!/bin/sh\necho started\nprintf 'why it died \\377\\n' >&2\n")
+    cli.chmod(0o755)
+    monkeypatch.setenv("PATH", str(tmp_path), prepend=":")
+    docker = smoke.docker_in(tmp_path)
+    assert docker("logs", "c1") == "started\nwhy it died \N{REPLACEMENT CHARACTER}"
+    assert docker("ps") == "started"
 
 
 # --- api-check --------------------------------------------------------------------------------
