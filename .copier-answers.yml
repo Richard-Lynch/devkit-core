@@ -1,11 +1,13 @@
 # Changes here will be overwritten by Copier; NEVER EDIT MANUALLY
-_commit: v2.1.0
+_commit: v2.2.0
 _src_path: gh:Richard-Lynch/template-core
+codeowners: '@code-is-magic/maintainers'
 description: 'Versioned behaviour for template-core repos: the dk CLI'
 features: []
 has_docs: false
 kind: library
 package_name: devkit_core
 project_name: devkit-core
+repo_owner: code-is-magic
 stacks:
 - python
